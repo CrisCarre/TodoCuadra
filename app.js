@@ -405,9 +405,13 @@ function renderTotal() {
   const vari = exp.filter(e => !e.recurring_id);
   const tFixed = sum(fixed), tVar = sum(vari), total = tFixed + tVar;
 
-  // Fijos activos que aún no se han apuntado este mes (solo en el mes actual)
-  const pending = state.month === ym(new Date())
-    ? state.recurring.filter(r => r.active && !fixed.some(e => e.recurring_id === r.id))
+  // Fijos que se apuntarán más adelante este mes (su día aún no ha llegado)
+  const now = new Date();
+  const pending = state.month === ym(now)
+    ? state.recurring.filter(r => r.active
+        && r.day_of_month > now.getDate()
+        && r.last_period !== state.month
+        && !fixed.some(e => e.recurring_id === r.id))
     : [];
   const tPending = pending.reduce((s, r) => s + r.amount, 0);
 
@@ -967,6 +971,8 @@ function openRecurring(rec = null) {
   $('#rec-day').innerHTML = Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}">Día ${i + 1}</option>`).join('');
   $('#rec-day').value = rec?.day_of_month || 1;
   $('#rec-active').checked = rec ? rec.active : true;
+  $('#rec-now').checked = true;
+  updateRecNow();
   $('#rec-error').textContent = '';
   $('#rec-delete').classList.toggle('hidden', !rec);
   $('#rec-cats').innerHTML = chipsHtml(selRec.cat);
@@ -974,8 +980,16 @@ function openRecurring(rec = null) {
   openSheet('#sheet-recurring');
 }
 
+// Solo al crear: si el día de este mes ya pasó, preguntar si se apunta también este mes
+function updateRecNow() {
+  const passed = new Date().getDate() > Number($('#rec-day').value);
+  $('#rec-now-wrap').classList.toggle('hidden', !!editingRec || !passed);
+}
+
+let savingRec = false;
 async function saveRecurring(e) {
   e.preventDefault();
+  if (savingRec) return;                      // evita guardarlo dos veces
   const err = $('#rec-error');
   err.textContent = '';
   const amount = parseAmount($('#rec-amount').value);
@@ -994,14 +1008,21 @@ async function saveRecurring(e) {
     active: $('#rec-active').checked
   };
   if (!editingRec) {
-    // Si el día de este mes ya pasó, empieza el mes que viene
+    // Si el día ya pasó y no se quiere apuntar este mes, empieza el mes que viene
     const now = new Date();
-    if (now.getDate() > day) row.last_period = ym(now);
+    if (now.getDate() > day && !$('#rec-now').checked) row.last_period = ym(now);
   }
 
+  savingRec = true;
+  const btn = $('#rec-save');
+  btn.disabled = true;
+  btn.textContent = 'Guardando…';
   const res = editingRec
     ? await sb.from('recurring').update(row).eq('id', editingRec.id)
     : await sb.from('recurring').insert(row);
+  savingRec = false;
+  btn.disabled = false;
+  btn.textContent = 'Guardar';
   if (res.error) { err.textContent = 'No se pudo guardar: ' + res.error.message; return; }
 
   closeSheets();
@@ -1088,6 +1109,7 @@ function bindUI() {
     if (li) openRecurring(state.recurring.find(x => x.id === li.dataset.rec));
   });
   $('#rec-add').onclick = () => openRecurring();
+  $('#rec-day').addEventListener('change', updateRecNow);
 
   /* Formulario de gasto */
   $('#exp-form').addEventListener('submit', saveExpense);
