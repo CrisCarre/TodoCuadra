@@ -357,10 +357,10 @@ function renderHome() {
     }
   }
 
-  /* Stats del mes */
-  const exp = monthExpenses();
+  /* Stats del mes (solo gastos normales; los fijos van en su pestaña) */
+  const exp = monthExpenses().filter(e => !e.recurring_id);
   const total = exp.reduce((s, e) => s + e.amount, 0);
-  const statHtml = [`<div class="stat"><div class="t">Total mes</div><div class="v">${money(total)}</div></div>`];
+  const statHtml = [`<div class="stat"><div class="t">Gastos mes</div><div class="v">${money(total)}</div></div>`];
   state.members.forEach(m => {
     const paid = exp.filter(e => e.paid_by === m.user_id).reduce((s, e) => s + e.amount, 0);
     statHtml.push(`<div class="stat"><div class="t">${avatar(m, 'sm')} pagó</div><div class="v">${money(paid)}</div></div>`);
@@ -387,17 +387,32 @@ function renderHome() {
         <div class="m">${fmtDate(s.paid_on)} · liquidación</div></div>
         <div class="exp-amt">${money(s.amount)}</div></li>`;
     }
-    const e = it.data, c = category(e.category_id), p = member(e.paid_by);
-    return `<li class="exp-item" data-exp="${e.id}">
-      ${catIcon(c)}
-      <div class="exp-main"><div class="d">${esc(e.description || c?.name || 'Gasto')}</div>
-      <div class="m">${avatar(p, 'sm')} ${fmtDate(e.spent_on)}${e.recurring_id ? ' · <i class="ti ti-repeat" aria-label="fijo"></i>' : ''}</div></div>
-      ${e.receipt_path ? `<button class="ticket-btn" data-ticket="${esc(e.receipt_path)}" type="button" aria-label="Ver ticket"><i class="ti ti-receipt"></i></button>` : ''}
-      <div class="exp-amt">${money(e.amount)}</div></li>`;
+    return expItemHtml(it.data);
   }).join('');
 }
 
+function expItemHtml(e) {
+  const c = category(e.category_id), p = member(e.paid_by);
+  return `<li class="exp-item" data-exp="${e.id}">
+    ${catIcon(c)}
+    <div class="exp-main"><div class="d">${esc(e.description || c?.name || 'Gasto')}</div>
+    <div class="m">${avatar(p, 'sm')} ${fmtDate(e.spent_on)}${e.recurring_id ? ' · <i class="ti ti-repeat" aria-label="fijo"></i>' : ''}</div></div>
+    ${e.receipt_path ? `<button class="ticket-btn" data-ticket="${esc(e.receipt_path)}" type="button" aria-label="Ver ticket"><i class="ti ti-receipt"></i></button>` : ''}
+    <div class="exp-amt">${money(e.amount)}</div></li>`;
+}
+
 /* ---------- Total (gastos + fijos del mes) ---------- */
+// Lista compacta para las columnas de Total
+function miniList(arr) {
+  if (!arr.length) return '';
+  const sorted = [...arr].sort((a, b) => b.spent_on.localeCompare(a.spent_on));
+  return `<ul class="mini-list">${sorted.map(e => {
+    const c = category(e.category_id);
+    return `<li data-exp="${e.id}"><span class="mi" style="background:${safeColor(c?.color)}"><i class="ti ti-${safeIcon(c?.icon)}" aria-hidden="true"></i></span>
+      <span class="mn">${esc(e.description || c?.name || 'Gasto')}<small>${fmtDate(e.spent_on)}</small></span>
+      <b>${money(e.amount)}</b></li>`;
+  }).join('')}</ul>`;
+}
 function renderTotal() {
   const sum = arr => arr.reduce((s, e) => s + e.amount, 0);
   const exp = monthExpenses();
@@ -438,11 +453,13 @@ function renderTotal() {
         <div class="t"><i class="ti ti-receipt" aria-hidden="true"></i> Gastos</div>
         <div class="v">${money(tVar)}</div>
         <div class="s">${vari.length} ${vari.length === 1 ? 'gasto' : 'gastos'}</div>
+        ${miniList(vari)}
       </div>
       <div class="card tilt-l">
         <div class="t"><i class="ti ti-repeat" aria-hidden="true"></i> Fijos</div>
         <div class="v">${money(tFixed)}</div>
         <div class="s">${fixed.length} ${fixed.length === 1 ? 'apuntado' : 'apuntados'}</div>
+        ${miniList(fixed)}
       </div>
     </div>
 
@@ -525,6 +542,14 @@ function renderCharts() {
 
 /* ---------- Fijos ---------- */
 function renderRecurring() {
+  /* Fijos ya apuntados en el mes que se está viendo */
+  const done = monthExpenses().filter(e => e.recurring_id);
+  const [, mm] = state.month.split('-').map(Number);
+  $('#rec-month-title').textContent = `Apuntados en ${MONTHS[mm - 1].toLowerCase()}`;
+  $('#rec-month-list').innerHTML = done.length
+    ? done.map(expItemHtml).join('')
+    : `<li class="muted small">Ninguno apuntado este mes.</li>`;
+
   const list = $('#rec-list');
   if (!state.recurring.length) {
     list.innerHTML = `<li class="empty"><i class="ti ti-repeat" aria-hidden="true"></i>Alquiler, luz, Netflix…<br><b>Apúntalos una vez y se añaden solos.</b></li>`;
@@ -1109,6 +1134,16 @@ function bindUI() {
     if (li) openRecurring(state.recurring.find(x => x.id === li.dataset.rec));
   });
   $('#rec-add').onclick = () => openRecurring();
+  $('#total-box').addEventListener('click', e => {
+    const li = e.target.closest('[data-exp]');
+    if (li) openExpense(state.expenses.find(x => x.id === li.dataset.exp));
+  });
+  $('#rec-month-list').addEventListener('click', e => {
+    const t = e.target.closest('[data-ticket]');
+    if (t) { e.stopPropagation(); showTicket(t.dataset.ticket); return; }
+    const li = e.target.closest('[data-exp]');
+    if (li) openExpense(state.expenses.find(x => x.id === li.dataset.exp));
+  });
   $('#rec-day').addEventListener('change', updateRecNow);
 
   /* Formulario de gasto */
