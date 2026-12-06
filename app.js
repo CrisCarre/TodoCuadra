@@ -104,9 +104,11 @@ async function init() {
 /* Solo se ofrece "Crear cuenta" si aún no existe ninguna (la del admin) */
 async function showAuth() {
   showScreen('auth');
-  const { data: open } = await sb.rpc('signup_open');
-  $('#auth-toggle').classList.toggle('hidden', !open);
-  if (!open) toggleAuthMode(false);
+  const { data: open, error } = await sb.rpc('signup_open');
+  if (error) console.error('signup_open:', error);
+  const closed = open === false;               // si falla la consulta, se muestra igualmente
+  $('#auth-toggle').classList.toggle('hidden', closed);
+  if (closed) toggleAuthMode(false);
 }
 
 async function afterLogin(user) {
