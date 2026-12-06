@@ -5,7 +5,11 @@
    Supabase + JS vanilla
    ========================================================= */
 
-const sb = supabase.createClient(window.CONFIG.SUPABASE_URL, window.CONFIG.SUPABASE_ANON_KEY);
+// Se quitan espacios por si se colaron al pegar las claves
+const sb = supabase.createClient(
+  String(window.CONFIG.SUPABASE_URL).replace(/\s/g, '').replace(/\/+$/, ''),
+  String(window.CONFIG.SUPABASE_ANON_KEY).replace(/\s/g, '')
+);
 
 /* ---------- Utilidades ---------- */
 const $ = s => document.querySelector(s);
