@@ -71,6 +71,12 @@
       <div id="month-stats" class="stats"></div>
       <h2 class="section-title">Gastos del mes</h2>
       <ul id="exp-list" class="exp-list"></ul>
+      <button class="fab-float" id="fab" type="button" aria-label="Nuevo gasto"><i class="ti ti-plus"></i></button>
+    </div>
+
+    <!-- Total -->
+    <div id="view-total" class="view hidden">
+      <div id="total-box"></div>
     </div>
 
     <!-- Gráficas -->
@@ -149,10 +155,10 @@
   </main>
 
   <nav class="tabbar">
-    <button data-view="home" class="active" type="button"><i class="ti ti-home"></i><span>Inicio</span></button>
-    <button data-view="charts" type="button"><i class="ti ti-chart-donut"></i><span>Gráficas</span></button>
-    <button class="fab" id="fab" type="button" aria-label="Nuevo gasto"><i class="ti ti-plus"></i></button>
+    <button data-view="home" class="active" type="button"><i class="ti ti-receipt"></i><span>Gastos</span></button>
     <button data-view="recurring" type="button"><i class="ti ti-repeat"></i><span>Fijos</span></button>
+    <button data-view="total" type="button"><i class="ti ti-sum"></i><span>Total</span></button>
+    <button data-view="charts" type="button"><i class="ti ti-chart-donut"></i><span>Gráficas</span></button>
     <button data-view="settings" type="button"><i class="ti ti-settings"></i><span>Ajustes</span></button>
   </nav>
 </section>

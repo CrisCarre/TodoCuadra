@@ -321,6 +321,7 @@ function renderTop() {
 
 function renderView() {
   if (state.view === 'home') renderHome();
+  if (state.view === 'total') renderTotal();
   if (state.view === 'charts') renderCharts();
   if (state.view === 'recurring') renderRecurring();
   if (state.view === 'settings') renderSettings();
@@ -394,6 +395,68 @@ function renderHome() {
       ${e.receipt_path ? `<button class="ticket-btn" data-ticket="${esc(e.receipt_path)}" type="button" aria-label="Ver ticket"><i class="ti ti-receipt"></i></button>` : ''}
       <div class="exp-amt">${money(e.amount)}</div></li>`;
   }).join('');
+}
+
+/* ---------- Total (gastos + fijos del mes) ---------- */
+function renderTotal() {
+  const sum = arr => arr.reduce((s, e) => s + e.amount, 0);
+  const exp = monthExpenses();
+  const fixed = exp.filter(e => e.recurring_id);
+  const vari = exp.filter(e => !e.recurring_id);
+  const tFixed = sum(fixed), tVar = sum(vari), total = tFixed + tVar;
+
+  // Fijos activos que aún no se han apuntado este mes (solo en el mes actual)
+  const pending = state.month === ym(new Date())
+    ? state.recurring.filter(r => r.active && !fixed.some(e => e.recurring_id === r.id))
+    : [];
+  const tPending = pending.reduce((s, r) => s + r.amount, 0);
+
+  // Por persona: lo que pagó y lo que le toca según el reparto
+  const perPerson = state.members.map(m => {
+    const paid = sum(exp.filter(e => e.paid_by === m.user_id));
+    const due = exp.reduce((s, e) => {
+      const sh = expenseShares(e).find(([id]) => id === m.user_id);
+      return s + (sh ? e.amount * sh[1] / 100 : 0);
+    }, 0);
+    return { m, paid, due };
+  });
+
+  const [, mm] = state.month.split('-').map(Number);
+  $('#total-box').innerHTML = `
+    <div class="card total-hero tilt-l">
+      <p style="margin:0;font-weight:500">Total de ${MONTHS[mm - 1].toLowerCase()}</p>
+      <p class="big">${money(total)}</p>
+      <p class="small" style="margin:0">gastos + fijos</p>
+    </div>
+
+    <div class="total-split">
+      <div class="card tilt-r">
+        <div class="t"><i class="ti ti-receipt" aria-hidden="true"></i> Gastos</div>
+        <div class="v">${money(tVar)}</div>
+        <div class="s">${vari.length} ${vari.length === 1 ? 'gasto' : 'gastos'}</div>
+      </div>
+      <div class="card tilt-l">
+        <div class="t"><i class="ti ti-repeat" aria-hidden="true"></i> Fijos</div>
+        <div class="v">${money(tFixed)}</div>
+        <div class="s">${fixed.length} ${fixed.length === 1 ? 'apuntado' : 'apuntados'}</div>
+      </div>
+    </div>
+
+    ${pending.length ? `
+    <div class="card blue tilt-r">
+      <h3>Fijos que faltan este mes</h3>
+      ${pending.map(r => `<div class="tot-row">${catIcon(category(r.category_id))}
+        <span class="n">${esc(r.description)}<br><span class="sub">día ${r.day_of_month}</span></span><b>${money(r.amount)}</b></div>`).join('')}
+      <div class="tot-row"><span class="n"><b>Previsto a fin de mes</b></span><b>${money(total + tPending)}</b></div>
+    </div>` : ''}
+
+    ${state.members.length > 1 ? `
+    <div class="card tilt-l">
+      <h3>Por persona</h3>
+      ${perPerson.map(p => `<div class="tot-row">${avatar(p.m, 'sm')}
+        <span class="n">${esc(p.m.display_name)}<br><span class="sub">le toca ${money(p.due)}</span></span>
+        <span style="text-align:right"><b>${money(p.paid)}</b><br><span class="sub">pagado</span></span></div>`).join('')}
+    </div>` : ''}`;
 }
 
 /* ---------- Gráficas ---------- */
