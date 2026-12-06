@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FFF6E0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="TodoCuadra">
+<title>TodoCuadra</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ============ Cargando ============ -->
+<section id="screen-loading" class="screen center">
+  <div class="sticker-logo wobble">€</div>
+  <p class="muted" id="loading-msg">Cargando…</p>
+</section>
+
+<!-- ============ Login ============ -->
+<section id="screen-auth" class="screen center hidden">
+  <div class="card auth-card tilt-l">
+    <div class="sticker-logo small">€</div>
+    <h1>Todo<br>Cuadra</h1>
+    <p class="muted">Gastos en pareja, sin dramas.</p>
+    <form id="auth-form" novalidate>
+      <label>Email<input type="email" id="auth-email" autocomplete="email" required></label>
+      <label>Contraseña<input type="password" id="auth-pass" autocomplete="current-password" minlength="6" required></label>
+      <p class="error" id="auth-error"></p>
+      <button class="btn yellow full" type="submit" id="auth-submit">Entrar</button>
+      <button class="link" type="button" id="auth-toggle">¿No tienes cuenta? Crear una</button>
+    </form>
+  </div>
+</section>
+
+<!-- ============ Onboarding ============ -->
+<section id="screen-onboard" class="screen center hidden">
+  <div class="card tilt-r onboard">
+    <h2>¡Hola!</h2>
+    <p class="muted small">Eres la primera persona: crearás la casa y serás el admin.</p>
+    <label>¿Cómo te llamas?<input id="ob-name" maxlength="20" placeholder="Tu nombre"></label>
+    <button id="ob-create" class="btn yellow full" type="button"><i class="ti ti-home-plus"></i> Crear la casa</button>
+    <p class="error" id="ob-error"></p>
+    <button class="link" id="ob-logout" type="button">Cerrar sesión</button>
+  </div>
+</section>
+
+<!-- ============ App ============ -->
+<section id="screen-app" class="screen hidden">
+  <header class="topbar">
+    <div class="avatars" id="top-avatars"></div>
+    <div class="month-nav">
+      <button class="icon-btn" id="m-prev" aria-label="Mes anterior"><i class="ti ti-chevron-left"></i></button>
+      <span id="m-label"></span>
+      <button class="icon-btn" id="m-next" aria-label="Mes siguiente"><i class="ti ti-chevron-right"></i></button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Inicio -->
+    <div id="view-home" class="view">
+      <div id="balance-card" class="card balance tilt-l"></div>
+      <div id="month-stats" class="stats"></div>
+      <h2 class="section-title">Gastos del mes</h2>
+      <ul id="exp-list" class="exp-list"></ul>
+    </div>
+
+    <!-- Gráficas -->
+    <div id="view-charts" class="view hidden">
+      <div class="card tilt-l">
+        <h3>Por categoría</h3>
+        <div class="chart-wrap donut"><canvas id="chart-cat"></canvas></div>
+        <ul id="cat-legend" class="legend"></ul>
+      </div>
+      <div class="card tilt-r">
+        <h3>Últimos 6 meses</h3>
+        <div class="chart-wrap"><canvas id="chart-months"></canvas></div>
+      </div>
+    </div>
+
+    <!-- Fijos -->
+    <div id="view-recurring" class="view hidden">
+      <h2 class="section-title">Gastos fijos</h2>
+      <p class="muted small">Se apuntan solos cada mes el día que elijas.</p>
+      <ul id="rec-list" class="exp-list"></ul>
+      <button class="btn yellow full" id="rec-add" type="button"><i class="ti ti-plus"></i> Nuevo gasto fijo</button>
+    </div>
+
+    <!-- Ajustes -->
+    <div id="view-settings" class="view hidden">
+      <div class="card tilt-r">
+        <h3>Tu perfil</h3>
+        <label>Nombre<input id="set-name" maxlength="20"></label>
+        <p class="label">Tu color</p>
+        <div class="swatches" id="set-colors"></div>
+        <button class="btn yellow" id="set-save-me" type="button">Guardar</button>
+      </div>
+
+      <div class="card tilt-l">
+        <h3>Reparto</h3>
+        <div id="split-box"></div>
+      </div>
+
+      <div class="card">
+        <h3>Categorías</h3>
+        <ul id="cat-manage" class="cat-manage"></ul>
+        <p class="label">Nueva categoría</p>
+        <div class="icon-picker" id="cat-icon-picker"></div>
+        <div class="row">
+          <input id="cat-new-name" placeholder="Mascotas" maxlength="20">
+          <button id="cat-new-btn" class="btn green" type="button">Añadir</button>
+        </div>
+      </div>
+
+      <div class="card tilt-r">
+        <h3>Cambiar mi contraseña</h3>
+        <label>Nueva contraseña<input type="password" id="pw-new" minlength="6" autocomplete="new-password"></label>
+        <label>Repítela<input type="password" id="pw-new2" minlength="6" autocomplete="new-password"></label>
+        <p class="error" id="pw-error"></p>
+        <button class="btn yellow" id="pw-save" type="button"><i class="ti ti-lock"></i> Cambiar</button>
+      </div>
+
+      <!-- Solo admin -->
+      <div class="card admin-card hidden" id="admin-card">
+        <div class="admin-head"><h3>Panel de admin</h3><span class="badge">Admin</span></div>
+        <p class="label">Máximo de personas en la casa</p>
+        <div class="row stepper">
+          <button class="icon-btn" id="max-minus" type="button" aria-label="Menos"><i class="ti ti-minus"></i></button>
+          <span class="max-val" id="max-val">2</span>
+          <button class="icon-btn" id="max-plus" type="button" aria-label="Más"><i class="ti ti-plus"></i></button>
+          <button class="btn small" id="max-save" type="button">Guardar</button>
+        </div>
+        <p class="muted small" id="max-info"></p>
+        <p class="label">Usuarios</p>
+        <ul class="user-list" id="user-list"><li class="muted small">Cargando…</li></ul>
+        <button class="btn green full" id="user-add" type="button"><i class="ti ti-user-plus"></i> Crear usuario</button>
+      </div>
+
+      <button class="btn full" id="logout" type="button"><i class="ti ti-logout"></i> Cerrar sesión</button>
+    </div>
+  </main>
+
+  <nav class="tabbar">
+    <button data-view="home" class="active" type="button"><i class="ti ti-home"></i><span>Inicio</span></button>
+    <button data-view="charts" type="button"><i class="ti ti-chart-donut"></i><span>Gráficas</span></button>
+    <button class="fab" id="fab" type="button" aria-label="Nuevo gasto"><i class="ti ti-plus"></i></button>
+    <button data-view="recurring" type="button"><i class="ti ti-repeat"></i><span>Fijos</span></button>
+    <button data-view="settings" type="button"><i class="ti ti-settings"></i><span>Ajustes</span></button>
+  </nav>
+</section>
+
+<!-- ============ Hoja: gasto ============ -->
+<div class="overlay hidden" id="overlay"></div>
+
+<div class="sheet hidden" id="sheet-expense" role="dialog" aria-modal="true">
+  <form id="exp-form" novalidate>
+    <div class="sheet-head">
+      <h2 id="exp-title">Nuevo gasto</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Cerrar"><i class="ti ti-x"></i></button>
+    </div>
+    <div class="amount-wrap"><input id="exp-amount" inputmode="decimal" placeholder="0,00" autocomplete="off"><span>€</span></div>
+    <input id="exp-desc" placeholder="¿Qué era?" maxlength="60">
+    <p class="label">Categoría</p>
+    <div class="chips" id="exp-cats"></div>
+    <p class="label">¿Quién pagó?</p>
+    <div class="payers" id="exp-payers"></div>
+    <label>Fecha<input type="date" id="exp-date"></label>
+    <p class="label">Ticket</p>
+    <label class="ticket-drop" id="ticket-drop">
+      <input type="file" accept="image/*" id="exp-photo" hidden>
+      <span id="ticket-empty"><i class="ti ti-camera"></i> Hacer foto o elegir</span>
+      <img id="exp-preview" class="hidden" alt="Ticket">
+    </label>
+    <button type="button" class="link hidden" id="exp-photo-remove">Quitar foto</button>
+    <p class="error" id="exp-error"></p>
+    <button class="btn yellow full" type="submit" id="exp-save">Guardar</button>
+    <button class="btn red full hidden" type="button" id="exp-delete"><i class="ti ti-trash"></i> Borrar gasto</button>
+  </form>
+</div>
+
+<!-- ============ Hoja: gasto fijo ============ -->
+<div class="sheet hidden" id="sheet-recurring" role="dialog" aria-modal="true">
+  <form id="rec-form" novalidate>
+    <div class="sheet-head">
+      <h2 id="rec-title">Nuevo gasto fijo</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Cerrar"><i class="ti ti-x"></i></button>
+    </div>
+    <div class="amount-wrap"><input id="rec-amount" inputmode="decimal" placeholder="0,00" autocomplete="off"><span>€</span></div>
+    <input id="rec-desc" placeholder="Alquiler, Netflix, luz…" maxlength="60">
+    <p class="label">Categoría</p>
+    <div class="chips" id="rec-cats"></div>
+    <p class="label">¿Quién lo paga?</p>
+    <div class="payers" id="rec-payers"></div>
+    <label>Día del mes<select id="rec-day"></select></label>
+    <label class="switch"><input type="checkbox" id="rec-active" checked> <span>Activo</span></label>
+    <p class="error" id="rec-error"></p>
+    <button class="btn yellow full" type="submit" id="rec-save">Guardar</button>
+    <button class="btn red full hidden" type="button" id="rec-delete"><i class="ti ti-trash"></i> Borrar gasto fijo</button>
+  </form>
+</div>
+
+<!-- ============ Hoja: ver ticket ============ -->
+<div class="sheet hidden" id="sheet-ticket" role="dialog" aria-modal="true">
+  <div class="sheet-head">
+    <h2>Ticket</h2>
+    <button type="button" class="icon-btn" data-close aria-label="Cerrar"><i class="ti ti-x"></i></button>
+  </div>
+  <img id="ticket-img" class="ticket-img" alt="Ticket">
+</div>
+
+<!-- ============ Hoja: usuario (admin) ============ -->
+<div class="sheet hidden" id="sheet-user" role="dialog" aria-modal="true">
+  <form id="user-form" novalidate>
+    <div class="sheet-head">
+      <h2 id="user-title">Crear usuario</h2>
+      <button type="button" class="icon-btn" data-close aria-label="Cerrar"><i class="ti ti-x"></i></button>
+    </div>
+    <label>Nombre<input id="u-name" maxlength="20" autocomplete="off"></label>
+    <label>Email<input type="email" id="u-email" autocomplete="off"></label>
+    <label>Contraseña<input type="text" id="u-pass" autocomplete="off" placeholder="Mínimo 6 caracteres"></label>
+    <p class="muted small" id="u-hint"></p>
+    <p class="error" id="u-error"></p>
+    <button class="btn yellow full" type="submit" id="u-save">Guardar</button>
+    <button class="btn red full hidden" type="button" id="u-delete"><i class="ti ti-trash"></i> Borrar usuario</button>
+  </form>
+</div>
+
+<div class="toast hidden" id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

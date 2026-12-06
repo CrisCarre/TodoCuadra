@@ -1,0 +1,1085 @@
+'use strict';
+
+/* =========================================================
+   TodoCuadra · app.js
+   Supabase + JS vanilla
+   ========================================================= */
+
+const sb = supabase.createClient(window.CONFIG.SUPABASE_URL, window.CONFIG.SUPABASE_ANON_KEY);
+
+/* ---------- Utilidades ---------- */
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const eurFmt = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
+const round2 = n => Math.round(Number(n) * 100) / 100;
+const money = n => eurFmt.format(round2(n));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const ym = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+const todayISO = () => { const d = new Date(); return `${ym(d)}-${pad(d.getDate())}`; };
+const addMonths = (p, k) => { const [y, m] = p.split('-').map(Number); return ym(new Date(y, m - 1 + k, 1)); };
+const safeColor = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#E0DCCF';
+const safeIcon = i => /^[a-z0-9-]+$/.test(i || '') ? i : 'tag';
+const parseAmount = v => round2(parseFloat(String(v).replace(/\s/g, '').replace(/\.(?=.*[.,])/g, '').replace(',', '.')));
+const MONTHS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+const MONTHS_SHORT = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const COLORS = ['#FF8FB1', '#7FD8FF', '#B8F28A', '#FFD23F', '#C9B6FF', '#FFB86B', '#5EE6C8', '#FF6B6B'];
+const ICONS = ['shopping-cart', 'home', 'bolt', 'droplet', 'wifi', 'pizza', 'coffee', 'car', 'gas-station', 'bus',
+  'confetti', 'device-gamepad-2', 'heart', 'first-aid-kit', 'paw', 'shirt', 'gift', 'plane', 'baby-carriage', 'tools', 'school', 'dots'];
+
+const state = {
+  user: null,
+  me: null,
+  members: [],
+  household: null,
+  categories: [],
+  recurring: [],
+  expenses: [],
+  settlements: [],
+  month: ym(new Date()),
+  view: 'home',
+  charts: {}
+};
+
+/* ---------- Pantallas, hojas y avisos ---------- */
+function showScreen(name) {
+  $$('.screen').forEach(s => s.classList.add('hidden'));
+  $(`#screen-${name}`).classList.remove('hidden');
+}
+
+function openSheet(id) {
+  $('#overlay').classList.remove('hidden');
+  $(id).classList.remove('hidden');
+}
+function closeSheets() {
+  $('#overlay').classList.add('hidden');
+  $$('.sheet').forEach(s => s.classList.add('hidden'));
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), 2200);
+}
+
+const member = id => state.members.find(m => m.user_id === id);
+const other = () => state.members.find(m => m.user_id !== state.user.id);
+const category = id => state.categories.find(c => c.id === id);
+
+function avatar(m, size = '') {
+  if (!m) return '';
+  return `<span class="av ${size}" style="background:${safeColor(m.color)}">${esc((m.display_name || '?').charAt(0).toUpperCase())}</span>`;
+}
+function catIcon(c) {
+  const col = c ? safeColor(c.color) : '#E0DCCF';
+  const ic = c ? safeIcon(c.icon) : 'tag';
+  return `<span class="cat-ico" style="background:${col}"><i class="ti ti-${ic}" aria-hidden="true"></i></span>`;
+}
+function fmtDate(iso) {
+  const [, m, d] = iso.split('-').map(Number);
+  return `${d} ${MONTHS_SHORT[m - 1]}`;
+}
+
+/* ---------- Arranque ---------- */
+async function init() {
+  if (!window.CONFIG.SUPABASE_URL || window.CONFIG.SUPABASE_URL.includes('TU-PROYECTO')) {
+    $('#loading-msg').textContent = 'Falta configurar Supabase en config.js';
+    return;
+  }
+  bindUI();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+  sb.auth.onAuthStateChange((event) => {
+    if (event === 'SIGNED_OUT') { teardownRealtime(); showAuth(); }
+  });
+
+  const { data: { session } } = await sb.auth.getSession();
+  if (session) await afterLogin(session.user);
+  else showAuth();
+}
+
+/* Solo se ofrece "Crear cuenta" si aún no existe ninguna (la del admin) */
+async function showAuth() {
+  showScreen('auth');
+  const { data: open } = await sb.rpc('signup_open');
+  $('#auth-toggle').classList.toggle('hidden', !open);
+  if (!open) toggleAuthMode(false);
+}
+
+async function afterLogin(user) {
+  state.user = user;
+  const { data: me, error } = await sb.from('members').select('*').eq('user_id', user.id).maybeSingle();
+  if (error) { toast('Error al cargar tu perfil'); console.error(error); }
+  if (!me) { showScreen('onboard'); return; }
+  showScreen('loading');
+  await loadHousehold();
+  await runRecurring();
+  await loadMoney();
+  showScreen('app');
+  renderAll();
+  setupRealtime();
+}
+
+/* ---------- Login ---------- */
+let signUpMode = false;
+async function onAuthSubmit(e) {
+  e.preventDefault();
+  const email = $('#auth-email').value.trim();
+  const password = $('#auth-pass').value;
+  const err = $('#auth-error');
+  err.textContent = '';
+  if (!email || password.length < 6) { err.textContent = 'Pon tu email y una contraseña de 6 caracteres o más.'; return; }
+
+  const btn = $('#auth-submit');
+  btn.disabled = true;
+  try {
+    if (signUpMode) {
+      const { data, error } = await sb.auth.signUp({ email, password });
+      if (error) throw error;
+      if (!data.session) { err.textContent = 'Cuenta creada. Revisa tu email para confirmarla y luego entra.'; toggleAuthMode(false); return; }
+      await afterLogin(data.user);
+    } else {
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      await afterLogin(data.user);
+    }
+  } catch (ex) {
+    err.textContent = ex.message === 'Invalid login credentials' ? 'Email o contraseña incorrectos.' : ex.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+function toggleAuthMode(force) {
+  signUpMode = typeof force === 'boolean' ? force : !signUpMode;
+  $('#auth-submit').textContent = signUpMode ? 'Crear cuenta' : 'Entrar';
+  $('#auth-toggle').textContent = signUpMode ? '¿Ya tienes cuenta? Entrar' : '¿No tienes cuenta? Crear una';
+  $('#auth-pass').autocomplete = signUpMode ? 'new-password' : 'current-password';
+}
+
+/* ---------- Onboarding (solo el primer usuario: el admin) ---------- */
+async function onboard() {
+  const name = $('#ob-name').value.trim();
+  const err = $('#ob-error');
+  err.textContent = '';
+  if (!name) { err.textContent = 'Primero dinos tu nombre.'; $('#ob-name').focus(); return; }
+  const res = await sb.rpc('create_household', { p_display_name: name });
+  if (res.error) { err.textContent = res.error.message; return; }
+  await afterLogin(state.user);
+}
+
+/* ---------- Carga de datos ---------- */
+async function fetchAll(table, order) {
+  const out = [];
+  const size = 1000;
+  for (let from = 0; ; from += size) {
+    let q = sb.from(table).select('*').range(from, from + size - 1);
+    if (order) q = q.order(order, { ascending: false });
+    const { data, error } = await q;
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < size) break;
+  }
+  return out;
+}
+
+async function loadHousehold() {
+  const [m, h, c, r] = await Promise.all([
+    sb.from('members').select('*').order('created_at'),
+    sb.from('households').select('*').single(),
+    sb.from('categories').select('*').order('sort'),
+    sb.from('recurring').select('*').order('day_of_month')
+  ]);
+  if (m.error || h.error || c.error || r.error) { toast('Error cargando la casa'); console.error(m.error || h.error || c.error || r.error); }
+  state.members = (m.data || []).map(x => ({ ...x, share_pct: Number(x.share_pct) }));
+  state.household = h.data;
+  state.categories = c.data || [];
+  state.recurring = (r.data || []).map(x => ({ ...x, amount: Number(x.amount) }));
+  state.me = member(state.user.id);
+}
+
+async function loadMoney() {
+  try {
+    const [exp, set] = await Promise.all([fetchAll('expenses', 'spent_on'), fetchAll('settlements', 'paid_on')]);
+    state.expenses = exp.map(e => ({ ...e, amount: Number(e.amount) }));
+    state.settlements = set.map(s => ({ ...s, amount: Number(s.amount) }));
+  } catch (ex) {
+    toast('Error cargando gastos');
+    console.error(ex);
+  }
+}
+
+/* ---------- Gastos fijos: se generan solos ---------- */
+async function runRecurring() {
+  const now = new Date();
+  const current = ym(now);
+  const rows = [];
+  const updates = [];
+
+  for (const r of state.recurring) {
+    if (!r.active || !member(r.paid_by)) continue;
+    let p = r.last_period ? addMonths(r.last_period, 1) : ym(new Date(r.created_at));
+    let last = null;
+    while (p <= current) {
+      if (p === current && now.getDate() < r.day_of_month) break;
+      rows.push({
+        household_id: state.household.id,
+        paid_by: r.paid_by,
+        amount: r.amount,
+        shares: currentShares(),
+        category_id: r.category_id,
+        description: r.description,
+        spent_on: `${p}-${pad(r.day_of_month)}`,
+        recurring_id: r.id,
+        period: p
+      });
+      last = p;
+      p = addMonths(p, 1);
+    }
+    if (last) updates.push({ id: r.id, last_period: last });
+  }
+  if (!rows.length) return;
+
+  const { error } = await sb.from('expenses').upsert(rows, { onConflict: 'recurring_id,period', ignoreDuplicates: true });
+  if (error) { console.error(error); return; }
+  await Promise.all(updates.map(u => sb.from('recurring').update({ last_period: u.last_period }).eq('id', u.id)));
+  updates.forEach(u => { const r = state.recurring.find(x => x.id === u.id); if (r) r.last_period = u.last_period; });
+}
+
+/* ---------- Balance (varias personas) ---------- */
+// Reparto actual {user_id: %}, se guarda en cada gasto nuevo
+function currentShares() {
+  const out = {};
+  state.members.forEach(m => { out[m.user_id] = m.share_pct; });
+  return out;
+}
+
+// Reparto de un gasto, solo con personas que siguen en la casa y reescalado a 100
+function expenseShares(e) {
+  let entries = Object.entries(e.shares || {}).filter(([id]) => member(id));
+  if (!entries.length) entries = Object.entries(currentShares());
+  const total = entries.reduce((s, [, p]) => s + Number(p), 0) || 1;
+  return entries.map(([id, p]) => [id, Number(p) * 100 / total]);
+}
+
+// Saldo de cada persona: positivo = le deben, negativo = debe
+function computeNets() {
+  const net = {};
+  state.members.forEach(m => { net[m.user_id] = 0; });
+  for (const e of state.expenses) {
+    if (!(e.paid_by in net)) continue;
+    net[e.paid_by] += e.amount;
+    for (const [id, pct] of expenseShares(e)) net[id] -= e.amount * pct / 100;
+  }
+  for (const s of state.settlements) {
+    if (s.from_user in net) net[s.from_user] += s.amount;
+    if (s.to_user in net) net[s.to_user] -= s.amount;
+  }
+  Object.keys(net).forEach(k => { net[k] = round2(net[k]); });
+  return net;
+}
+
+// Mínimo de pagos para quedar en paz: quién le paga a quién
+function computeTransfers(net) {
+  const debtors = Object.entries(net).filter(([, v]) => v < -0.005).map(([id, v]) => ({ id, v: -v })).sort((a, b) => b.v - a.v);
+  const creditors = Object.entries(net).filter(([, v]) => v > 0.005).map(([id, v]) => ({ id, v })).sort((a, b) => b.v - a.v);
+  const out = [];
+  let i = 0, j = 0;
+  while (i < debtors.length && j < creditors.length) {
+    const amt = round2(Math.min(debtors[i].v, creditors[j].v));
+    if (amt >= 0.01) out.push({ from: member(debtors[i].id), to: member(creditors[j].id), amount: amt });
+    debtors[i].v = round2(debtors[i].v - amt);
+    creditors[j].v = round2(creditors[j].v - amt);
+    if (debtors[i].v < 0.01) i++;
+    if (creditors[j].v < 0.01) j++;
+  }
+  return out;
+}
+
+const monthExpenses = (p = state.month) => state.expenses.filter(e => e.spent_on.startsWith(p));
+const monthSettlements = (p = state.month) => state.settlements.filter(s => s.paid_on.startsWith(p));
+
+/* ---------- Render ---------- */
+function renderAll() {
+  renderTop();
+  renderView();
+}
+
+function renderTop() {
+  $('#top-avatars').innerHTML = state.members.map(m => avatar(m)).join('');
+  const [y, m] = state.month.split('-').map(Number);
+  $('#m-label').textContent = `${MONTHS[m - 1]}${y !== new Date().getFullYear() ? ' ' + y : ''}`;
+}
+
+function renderView() {
+  if (state.view === 'home') renderHome();
+  if (state.view === 'charts') renderCharts();
+  if (state.view === 'recurring') renderRecurring();
+  if (state.view === 'settings') renderSettings();
+}
+
+function renderHome() {
+  /* Tarjeta de balance */
+  const card = $('#balance-card');
+  card.className = 'card balance tilt-l';
+  if (state.members.length < 2) {
+    card.classList.add('solo');
+    card.innerHTML = state.me.is_admin
+      ? `<p><b>De momento estás solo en la casa.</b></p><p class="small">Crea los usuarios en Ajustes → Panel de admin.</p>`
+      : `<p><b>De momento estás solo en la casa.</b></p>`;
+  } else {
+    const net = computeNets();
+    const transfers = computeTransfers(net);
+    if (!transfers.length) {
+      card.classList.add('even');
+      card.innerHTML = `<i class="ti ti-mood-happy" style="font-size:40px" aria-hidden="true"></i><p class="big" style="font-size:30px;margin:6px 0 0">¡Estáis en paz!</p>`;
+    } else {
+      const mine = net[state.user.id] || 0;
+      const head = mine > 0.005 ? `Te deben` : mine < -0.005 ? `Debes` : `Tú estás en paz`;
+      card.innerHTML = `
+        <p class="my-net">${head}</p>
+        ${Math.abs(mine) > 0.005 ? `<p class="big">${money(Math.abs(mine))}</p>` : ''}
+        <p class="label" style="margin-top:4px">Para quedar en paz</p>
+        <ul class="transfers">${transfers.map((t, i) => `
+          <li><span class="tx">${avatar(t.from, 'sm')} ${esc(t.from.display_name)} <i class="ti ti-arrow-right" aria-hidden="true"></i> ${avatar(t.to, 'sm')} ${esc(t.to.display_name)} <b>${money(t.amount)}</b></span>
+          <button class="btn small" type="button" data-tx="${i}"><i class="ti ti-checks"></i> Pagado</button></li>`).join('')}
+        </ul>`;
+      card.querySelectorAll('[data-tx]').forEach(b => { b.onclick = () => settle(transfers[Number(b.dataset.tx)]); });
+    }
+  }
+
+  /* Stats del mes */
+  const exp = monthExpenses();
+  const total = exp.reduce((s, e) => s + e.amount, 0);
+  const statHtml = [`<div class="stat"><div class="t">Total mes</div><div class="v">${money(total)}</div></div>`];
+  state.members.forEach(m => {
+    const paid = exp.filter(e => e.paid_by === m.user_id).reduce((s, e) => s + e.amount, 0);
+    statHtml.push(`<div class="stat"><div class="t">${avatar(m, 'sm')} pagó</div><div class="v">${money(paid)}</div></div>`);
+  });
+  $('#month-stats').innerHTML = statHtml.join('');
+
+  /* Lista */
+  const items = [
+    ...exp.map(e => ({ type: 'exp', date: e.spent_on, created: e.created_at, data: e })),
+    ...monthSettlements().map(s => ({ type: 'set', date: s.paid_on, created: s.created_at, data: s }))
+  ].sort((a, b) => (b.date + b.created).localeCompare(a.date + a.created));
+
+  const list = $('#exp-list');
+  if (!items.length) {
+    list.innerHTML = `<li class="empty"><i class="ti ti-receipt-off" aria-hidden="true"></i>Aún no hay gastos este mes.<br><b>Pulsa el + para añadir uno.</b></li>`;
+    return;
+  }
+  list.innerHTML = items.map(it => {
+    if (it.type === 'set') {
+      const s = it.data, f = member(s.from_user), t = member(s.to_user);
+      return `<li class="exp-item settle" data-set="${s.id}">
+        <span class="cat-ico" style="background:var(--blue)"><i class="ti ti-arrows-exchange" aria-hidden="true"></i></span>
+        <div class="exp-main"><div class="d">${esc(f?.display_name)} pagó a ${esc(t?.display_name)}</div>
+        <div class="m">${fmtDate(s.paid_on)} · liquidación</div></div>
+        <div class="exp-amt">${money(s.amount)}</div></li>`;
+    }
+    const e = it.data, c = category(e.category_id), p = member(e.paid_by);
+    return `<li class="exp-item" data-exp="${e.id}">
+      ${catIcon(c)}
+      <div class="exp-main"><div class="d">${esc(e.description || c?.name || 'Gasto')}</div>
+      <div class="m">${avatar(p, 'sm')} ${fmtDate(e.spent_on)}${e.recurring_id ? ' · <i class="ti ti-repeat" aria-label="fijo"></i>' : ''}</div></div>
+      ${e.receipt_path ? `<button class="ticket-btn" data-ticket="${esc(e.receipt_path)}" type="button" aria-label="Ver ticket"><i class="ti ti-receipt"></i></button>` : ''}
+      <div class="exp-amt">${money(e.amount)}</div></li>`;
+  }).join('');
+}
+
+/* ---------- Gráficas ---------- */
+function renderCharts() {
+  if (typeof Chart === 'undefined') return;
+  Chart.defaults.font.family = "'Fredoka', sans-serif";
+  Chart.defaults.font.size = 13;
+  Chart.defaults.color = '#222';
+
+  /* Donut por categoría */
+  const exp = monthExpenses();
+  const byCat = new Map();
+  exp.forEach(e => byCat.set(e.category_id || 'none', (byCat.get(e.category_id || 'none') || 0) + e.amount));
+  const rows = [...byCat.entries()].map(([id, v]) => ({ c: category(id), v })).sort((a, b) => b.v - a.v);
+  const total = rows.reduce((s, r) => s + r.v, 0);
+
+  state.charts.cat?.destroy();
+  if (rows.length) {
+    state.charts.cat = new Chart($('#chart-cat'), {
+      type: 'doughnut',
+      data: {
+        labels: rows.map(r => r.c?.name || 'Sin categoría'),
+        datasets: [{ data: rows.map(r => round2(r.v)), backgroundColor: rows.map(r => safeColor(r.c?.color)), borderColor: '#222', borderWidth: 3 }]
+      },
+      options: {
+        maintainAspectRatio: false, cutout: '58%',
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => ` ${ctx.label}: ${money(ctx.parsed)}` } } }
+      }
+    });
+    $('#cat-legend').innerHTML = rows.map(r => `<li>${catIcon(r.c)}<span class="n">${esc(r.c?.name || 'Sin categoría')}</span>
+      <span class="p">${Math.round(r.v / total * 100)}%</span><b>${money(r.v)}</b></li>`).join('');
+  } else {
+    $('#cat-legend').innerHTML = `<li class="muted">Sin gastos este mes.</li>`;
+  }
+
+  /* Barras últimos 6 meses, apiladas por persona */
+  const periods = Array.from({ length: 6 }, (_, i) => addMonths(state.month, i - 5));
+  state.charts.months?.destroy();
+  state.charts.months = new Chart($('#chart-months'), {
+    type: 'bar',
+    data: {
+      labels: periods.map(p => MONTHS_SHORT[Number(p.split('-')[1]) - 1]),
+      datasets: state.members.map(m => ({
+        label: m.display_name,
+        data: periods.map(p => round2(monthExpenses(p).filter(e => e.paid_by === m.user_id).reduce((s, e) => s + e.amount, 0))),
+        backgroundColor: safeColor(m.color), borderColor: '#222', borderWidth: 2.5, borderRadius: 8, borderSkipped: false
+      }))
+    },
+    options: {
+      maintainAspectRatio: false,
+      scales: {
+        x: { stacked: true, grid: { display: false }, border: { color: '#222', width: 2 } },
+        y: { stacked: true, grid: { color: '#eee3c8' }, border: { display: false }, ticks: { callback: v => v + ' €' } }
+      },
+      plugins: {
+        legend: { position: 'bottom', labels: { usePointStyle: true, pointStyle: 'circle', boxWidth: 10 } },
+        tooltip: { callbacks: { label: ctx => ` ${ctx.dataset.label}: ${money(ctx.parsed.y)}` } }
+      }
+    }
+  });
+}
+
+/* ---------- Fijos ---------- */
+function renderRecurring() {
+  const list = $('#rec-list');
+  if (!state.recurring.length) {
+    list.innerHTML = `<li class="empty"><i class="ti ti-repeat" aria-hidden="true"></i>Alquiler, luz, Netflix…<br><b>Apúntalos una vez y se añaden solos.</b></li>`;
+    return;
+  }
+  list.innerHTML = state.recurring.map(r => {
+    const c = category(r.category_id), p = member(r.paid_by);
+    return `<li class="exp-item ${r.active ? '' : 'off'}" data-rec="${r.id}">
+      ${catIcon(c)}
+      <div class="exp-main"><div class="d">${esc(r.description)}</div>
+      <div class="m">${avatar(p, 'sm')} Día ${r.day_of_month} de cada mes${r.active ? '' : ' · pausado'}</div></div>
+      <div class="exp-amt">${money(r.amount)}</div></li>`;
+  }).join('');
+}
+
+/* ---------- Ajustes ---------- */
+let pickedColor = null;
+let pickedIcon = ICONS[0];
+
+function renderSettings() {
+  const me = state.me;
+  $('#set-name').value = me.display_name;
+  pickedColor = me.color;
+  renderSwatches();
+
+  /* Reparto: lo ven todos, solo el admin lo cambia */
+  renderSplit();
+
+  /* Categorías */
+  $('#cat-manage').innerHTML = state.categories.map(c => `
+    <li>${catIcon(c)}<span class="n">${esc(c.name)}</span>
+    <button type="button" data-delcat="${c.id}" aria-label="Borrar ${esc(c.name)}"><i class="ti ti-trash"></i></button></li>`).join('');
+  $('#cat-icon-picker').innerHTML = ICONS.map(i =>
+    `<button type="button" data-icon="${i}" class="${i === pickedIcon ? 'on' : ''}" aria-label="${i}"><i class="ti ti-${i}"></i></button>`).join('');
+
+  /* Admin */
+  $('#admin-card').classList.toggle('hidden', !state.me.is_admin);
+  if (state.me.is_admin) {
+    adminMax = state.household.max_members;
+    renderMax();
+    loadAdminUsers();
+  }
+}
+
+function renderSplit() {
+  const box = $('#split-box');
+  const admin = state.me.is_admin;
+  const bar = `<div class="split-bar">${state.members.map((m, i) =>
+    `<div style="width:${m.share_pct}%;background:${safeColor(m.color)};${i ? 'border-left:3px solid #222' : ''}"></div>`).join('')}</div>`;
+
+  if (state.members.length < 2) {
+    box.innerHTML = `<p class="muted small">Cuando haya más personas en la casa podréis repartir por porcentajes.</p>`;
+    return;
+  }
+  box.innerHTML = `${bar}
+    ${state.members.map(m => `<div class="share-row">${avatar(m, 'sm')}<span class="n">${esc(m.display_name)}</span>
+      ${admin ? `<input type="number" inputmode="decimal" min="0" max="100" step="0.01" value="${m.share_pct}" data-share="${m.user_id}" aria-label="Porcentaje de ${esc(m.display_name)}"> %`
+              : `<span class="ro">${m.share_pct}%</span>`}</div>`).join('')}
+    ${admin ? `<p class="share-sum" id="share-sum"></p>
+      <div class="row"><button class="btn small" id="split-equal" type="button">A partes iguales</button>
+      <button class="btn yellow small" id="split-save" type="button">Guardar reparto</button></div>` : ''}
+    <p class="muted small" style="margin-top:10px">Se aplica a los gastos nuevos. Los que ya están apuntados mantienen su reparto.</p>`;
+
+  if (!admin) return;
+  const updateSum = () => {
+    const sum = round2($$('[data-share]').reduce((s, i) => s + (parseFloat(i.value) || 0), 0));
+    const el = $('#share-sum');
+    el.textContent = `Suma: ${sum}%${sum === 100 ? '' : ' (tiene que dar 100)'}`;
+    el.classList.toggle('bad', sum !== 100);
+  };
+  $$('[data-share]').forEach(i => { i.oninput = updateSum; });
+  updateSum();
+  $('#split-equal').onclick = () => {
+    const n = state.members.length;
+    const base = Math.floor(10000 / n) / 100;
+    $$('[data-share]').forEach((i, k) => { i.value = k === 0 ? round2(100 - base * (n - 1)) : base; });
+    updateSum();
+  };
+  $('#split-save').onclick = saveSplit;
+}
+
+function renderSwatches() {
+  $('#set-colors').innerHTML = COLORS.map(c =>
+    `<button type="button" class="swatch ${c === pickedColor ? 'on' : ''}" data-color="${c}" style="background:${c}" aria-label="Color ${c}"></button>`).join('');
+}
+
+async function saveMe() {
+  const name = $('#set-name').value.trim();
+  if (!name) { toast('Pon un nombre'); return; }
+  const { error } = await sb.from('members').update({ display_name: name, color: pickedColor }).eq('user_id', state.user.id);
+  if (error) { toast('No se pudo guardar'); console.error(error); return; }
+  state.me.display_name = name;
+  state.me.color = pickedColor;
+  toast('Perfil guardado');
+  renderAll();
+}
+
+async function saveSplit() {
+  const shares = {};
+  $$('[data-share]').forEach(i => { shares[i.dataset.share] = round2(parseFloat(i.value) || 0); });
+  const sum = round2(Object.values(shares).reduce((s, v) => s + v, 0));
+  if (sum !== 100) { toast('Los porcentajes tienen que sumar 100'); return; }
+  const { error } = await sb.rpc('set_shares', { p_shares: shares });
+  if (error) { toast(error.message); console.error(error); return; }
+  state.members.forEach(m => { m.share_pct = shares[m.user_id]; });
+  toast('Reparto guardado');
+  renderSplit();
+}
+
+/* ---------- Cambiar mi contraseña ---------- */
+async function changeMyPassword() {
+  const p1 = $('#pw-new').value, p2 = $('#pw-new2').value, err = $('#pw-error');
+  err.textContent = '';
+  if (p1.length < 6) { err.textContent = 'Mínimo 6 caracteres.'; return; }
+  if (p1 !== p2) { err.textContent = 'No coinciden.'; return; }
+  const { error } = await sb.auth.updateUser({ password: p1 });
+  if (error) { err.textContent = error.message; return; }
+  $('#pw-new').value = $('#pw-new2').value = '';
+  toast('Contraseña cambiada');
+}
+
+/* ---------- Panel de admin ---------- */
+let adminMax = 2;
+let adminUsers = [];
+let editingUser = null;
+
+async function adminCall(body) {
+  const { data, error } = await sb.functions.invoke('admin-users', { body });
+  if (error) {
+    let msg = error.message;
+    try { const j = await error.context.json(); msg = j.error || msg; } catch { /* sin cuerpo */ }
+    throw new Error(msg);
+  }
+  return data;
+}
+
+function renderMax() {
+  $('#max-val').textContent = adminMax;
+  const n = state.members.length;
+  $('#max-info').textContent = `Ahora hay ${n} ${n === 1 ? 'persona' : 'personas'}. No puedes bajar de ${n}.`;
+}
+
+async function saveMax() {
+  const { error } = await sb.from('households').update({ max_members: adminMax }).eq('id', state.household.id);
+  if (error) { toast('No se pudo guardar'); console.error(error); return; }
+  state.household.max_members = adminMax;
+  toast(`Máximo: ${adminMax} personas`);
+}
+
+async function loadAdminUsers() {
+  const list = $('#user-list');
+  try {
+    adminUsers = (await adminCall({ action: 'list' })).users;
+  } catch (ex) {
+    list.innerHTML = `<li class="error">No se pudo cargar: ${esc(ex.message)}</li>`;
+    return;
+  }
+  list.innerHTML = adminUsers.map(u => `
+    <li class="u" data-user="${esc(u.id)}">
+      ${avatar({ display_name: u.name, color: u.color })}
+      <div class="info"><div class="n">${esc(u.name)} ${u.is_admin ? '<span class="badge">Admin</span>' : ''}${u.id === state.user.id ? '<span class="badge purple">Tú</span>' : ''}</div>
+      <div class="e">${esc(u.email)}</div></div>
+      <i class="ti ti-pencil" aria-hidden="true"></i>
+    </li>`).join('');
+  $('#user-add').disabled = false;
+}
+
+function openUser(u = null) {
+  editingUser = u;
+  const full = state.members.length >= state.household.max_members;
+  $('#user-title').textContent = u ? 'Editar usuario' : 'Crear usuario';
+  $('#u-name').value = u?.name || '';
+  $('#u-email').value = u?.email || '';
+  $('#u-pass').value = '';
+  $('#u-pass').placeholder = u ? 'Dejar vacío para no cambiarla' : 'Mínimo 6 caracteres';
+  $('#u-error').textContent = !u && full ? `La casa está llena (${state.members.length}/${state.household.max_members}). Sube el máximo primero.` : '';
+  $('#u-hint').textContent = u
+    ? 'Si pones una contraseña nueva, díselo: con la vieja ya no podrá entrar.'
+    : 'Pásale el email y la contraseña. Luego podrá cambiarla desde Ajustes. El reparto se pone a partes iguales; ajústalo después si quieres.';
+  $('#u-delete').classList.toggle('hidden', !u || u.id === state.user.id);
+  openSheet('#sheet-user');
+}
+
+async function saveUser(e) {
+  e.preventDefault();
+  const err = $('#u-error');
+  err.textContent = '';
+  const name = $('#u-name').value.trim(), email = $('#u-email').value.trim(), password = $('#u-pass').value;
+  if (!name) { err.textContent = 'Pon un nombre.'; return; }
+  if (!email) { err.textContent = 'Pon un email.'; return; }
+  if (!editingUser && password.length < 6) { err.textContent = 'La contraseña necesita 6 caracteres o más.'; return; }
+  if (editingUser && password && password.length < 6) { err.textContent = 'La contraseña necesita 6 caracteres o más.'; return; }
+
+  const btn = $('#u-save');
+  btn.disabled = true;
+  btn.textContent = 'Guardando…';
+  try {
+    if (editingUser) {
+      const body = { action: 'update', id: editingUser.id };
+      if (name !== editingUser.name) body.name = name;
+      if (email.toLowerCase() !== editingUser.email) body.email = email;
+      if (password) body.password = password;
+      await adminCall(body);
+      toast('Usuario actualizado');
+    } else {
+      await adminCall({ action: 'create', name, email, password });
+      toast('Usuario creado');
+    }
+    closeSheets();
+    await loadHousehold();
+    renderAll();
+  } catch (ex) {
+    err.textContent = ex.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Guardar';
+  }
+}
+
+async function deleteUser() {
+  const u = editingUser;
+  if (!u) return;
+  const warn = u.moves
+    ? `¿Borrar a ${u.name}? Se borrarán también sus ${u.moves} gastos y pagos, y el saldo de la casa cambiará. No se puede deshacer.`
+    : `¿Borrar a ${u.name}? No se puede deshacer.`;
+  if (!confirm(warn)) return;
+  try {
+    await adminCall({ action: 'delete', id: u.id });
+    closeSheets();
+    toast('Usuario borrado');
+    await loadHousehold();
+    await loadMoney();
+    renderAll();
+  } catch (ex) {
+    $('#u-error').textContent = ex.message;
+  }
+}
+
+async function addCategory() {
+  const name = $('#cat-new-name').value.trim();
+  if (!name) { toast('Ponle nombre'); return; }
+  const color = COLORS[state.categories.length % COLORS.length];
+  const sort = Math.max(0, ...state.categories.map(c => c.sort || 0)) + 1;
+  const { data, error } = await sb.from('categories')
+    .insert({ household_id: state.household.id, name, icon: pickedIcon, color, sort }).select().single();
+  if (error) { toast('No se pudo añadir'); console.error(error); return; }
+  state.categories.push(data);
+  $('#cat-new-name').value = '';
+  toast('Categoría añadida');
+  renderSettings();
+}
+
+async function deleteCategory(id) {
+  const c = category(id);
+  if (!confirm(`¿Borrar la categoría "${c?.name}"? Sus gastos quedarán sin categoría.`)) return;
+  const { error } = await sb.from('categories').delete().eq('id', id);
+  if (error) { toast('No se pudo borrar'); console.error(error); return; }
+  state.categories = state.categories.filter(x => x.id !== id);
+  state.expenses.forEach(e => { if (e.category_id === id) e.category_id = null; });
+  renderSettings();
+}
+
+/* ---------- Hoja de gasto ---------- */
+let editing = null;          // gasto que se edita (o null)
+let pendingPhoto = null;     // File nuevo elegido
+let removePhoto = false;
+let sel = { cat: null, payer: null };
+
+function chipsHtml(selected) {
+  return state.categories.map(c => `
+    <button type="button" class="chip ${c.id === selected ? 'on' : ''}" data-cat="${c.id}" style="${c.id === selected ? `background:${safeColor(c.color)}` : ''}">
+      <i class="ti ti-${safeIcon(c.icon)}" aria-hidden="true"></i>${esc(c.name)}</button>`).join('');
+}
+function payersHtml(selected) {
+  return state.members.map(m => `
+    <button type="button" class="payer ${m.user_id === selected ? 'on' : ''}" data-payer="${m.user_id}">${avatar(m, 'sm')} ${esc(m.display_name)}</button>`).join('');
+}
+
+function openExpense(exp = null) {
+  editing = exp;
+  pendingPhoto = null;
+  removePhoto = false;
+  sel = { cat: exp?.category_id ?? state.categories[0]?.id ?? null, payer: exp?.paid_by ?? state.user.id };
+
+  $('#exp-title').textContent = exp ? 'Editar gasto' : 'Nuevo gasto';
+  $('#exp-amount').value = exp ? String(exp.amount).replace('.', ',') : '';
+  $('#exp-desc').value = exp?.description || '';
+  const defDate = state.month === ym(new Date()) ? todayISO() : `${state.month}-01`;
+  $('#exp-date').value = exp?.spent_on || defDate;
+  $('#exp-error').textContent = '';
+  $('#exp-delete').classList.toggle('hidden', !exp);
+  $('#exp-photo').value = '';
+  $('#exp-cats').innerHTML = chipsHtml(sel.cat);
+  $('#exp-payers').innerHTML = payersHtml(sel.payer);
+  setPreview(null);
+  if (exp?.receipt_path) signedUrl(exp.receipt_path).then(u => { if (editing === exp) setPreview(u); });
+
+  openSheet('#sheet-expense');
+  if (!exp) setTimeout(() => $('#exp-amount').focus(), 250);
+}
+
+function setPreview(url) {
+  const img = $('#exp-preview');
+  if (url) { img.src = url; img.classList.remove('hidden'); $('#ticket-empty').classList.add('hidden'); }
+  else { img.removeAttribute('src'); img.classList.add('hidden'); $('#ticket-empty').classList.remove('hidden'); }
+  $('#exp-photo-remove').classList.toggle('hidden', !url);
+}
+
+async function signedUrl(path) {
+  const { data, error } = await sb.storage.from('tickets').createSignedUrl(path, 3600);
+  if (error) { console.error(error); return null; }
+  return data.signedUrl;
+}
+
+async function compressImage(file, max = 1600, quality = 0.8) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', quality));
+    return blob || file;
+  } catch {
+    return file;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function saveExpense(e) {
+  e.preventDefault();
+  const err = $('#exp-error');
+  err.textContent = '';
+  const amount = parseAmount($('#exp-amount').value);
+  if (!(amount > 0)) { err.textContent = 'Pon un importe válido.'; $('#exp-amount').focus(); return; }
+  const date = $('#exp-date').value;
+  if (!date) { err.textContent = 'Elige una fecha.'; return; }
+  const payer = member(sel.payer);
+  if (!payer) { err.textContent = 'Elige quién pagó.'; return; }
+
+  const btn = $('#exp-save');
+  btn.disabled = true;
+  btn.textContent = 'Guardando…';
+  try {
+    let receipt_path = editing?.receipt_path ?? null;
+    const oldPath = receipt_path;
+
+    if (pendingPhoto) {
+      const blob = await compressImage(pendingPhoto);
+      const ext = blob.type === 'image/jpeg' ? 'jpg' : (pendingPhoto.name.split('.').pop() || 'img').toLowerCase();
+      const path = `${state.household.id}/${crypto.randomUUID()}.${ext}`;
+      const up = await sb.storage.from('tickets').upload(path, blob, { contentType: blob.type || 'image/jpeg' });
+      if (up.error) throw up.error;
+      receipt_path = path;
+    } else if (removePhoto) {
+      receipt_path = null;
+    }
+
+    const row = {
+      household_id: state.household.id,
+      paid_by: payer.user_id,
+      amount,
+      category_id: sel.cat,
+      description: $('#exp-desc').value.trim(),
+      spent_on: date,
+      receipt_path
+    };
+    if (!editing) row.shares = currentShares();   // al editar se mantiene el reparto original
+
+    const res = editing
+      ? await sb.from('expenses').update(row).eq('id', editing.id)
+      : await sb.from('expenses').insert(row);
+    if (res.error) throw res.error;
+
+    if (oldPath && oldPath !== receipt_path) await sb.storage.from('tickets').remove([oldPath]);
+
+    closeSheets();
+    toast(editing ? 'Gasto actualizado' : '¡Gasto apuntado!');
+    if (!date.startsWith(state.month)) state.month = date.slice(0, 7);
+    await loadMoney();
+    renderAll();
+  } catch (ex) {
+    console.error(ex);
+    err.textContent = 'No se pudo guardar: ' + (ex.message || ex);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Guardar';
+  }
+}
+
+async function deleteExpense() {
+  if (!editing || !confirm('¿Borrar este gasto?')) return;
+  const { error } = await sb.from('expenses').delete().eq('id', editing.id);
+  if (error) { toast('No se pudo borrar'); console.error(error); return; }
+  if (editing.receipt_path) await sb.storage.from('tickets').remove([editing.receipt_path]);
+  closeSheets();
+  toast('Gasto borrado');
+  await loadMoney();
+  renderAll();
+}
+
+async function showTicket(path) {
+  const url = await signedUrl(path);
+  if (!url) { toast('No se pudo abrir el ticket'); return; }
+  $('#ticket-img').src = url;
+  openSheet('#sheet-ticket');
+}
+
+/* ---------- Liquidaciones ---------- */
+async function settle(t) {
+  if (!confirm(`¿${t.from.display_name} le ha pagado ${money(t.amount)} a ${t.to.display_name}?`)) return;
+  const { error } = await sb.from('settlements').insert({
+    household_id: state.household.id, from_user: t.from.user_id, to_user: t.to.user_id, amount: t.amount, paid_on: todayISO()
+  });
+  if (error) { toast('No se pudo guardar'); console.error(error); return; }
+  toast('¡Todo cuadra!');
+  state.month = ym(new Date());
+  await loadMoney();
+  renderAll();
+}
+
+async function deleteSettlement(id) {
+  const s = state.settlements.find(x => x.id === id);
+  if (!s || !confirm(`¿Deshacer este pago de ${money(s.amount)}?`)) return;
+  const { error } = await sb.from('settlements').delete().eq('id', id);
+  if (error) { toast('No se pudo borrar'); console.error(error); return; }
+  await loadMoney();
+  renderAll();
+}
+
+/* ---------- Hoja de gasto fijo ---------- */
+let editingRec = null;
+let selRec = { cat: null, payer: null };
+
+function openRecurring(rec = null) {
+  editingRec = rec;
+  selRec = { cat: rec?.category_id ?? state.categories[0]?.id ?? null, payer: rec?.paid_by ?? state.user.id };
+  $('#rec-title').textContent = rec ? 'Editar gasto fijo' : 'Nuevo gasto fijo';
+  $('#rec-amount').value = rec ? String(rec.amount).replace('.', ',') : '';
+  $('#rec-desc').value = rec?.description || '';
+  $('#rec-day').innerHTML = Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}">Día ${i + 1}</option>`).join('');
+  $('#rec-day').value = rec?.day_of_month || 1;
+  $('#rec-active').checked = rec ? rec.active : true;
+  $('#rec-error').textContent = '';
+  $('#rec-delete').classList.toggle('hidden', !rec);
+  $('#rec-cats').innerHTML = chipsHtml(selRec.cat);
+  $('#rec-payers').innerHTML = payersHtml(selRec.payer);
+  openSheet('#sheet-recurring');
+}
+
+async function saveRecurring(e) {
+  e.preventDefault();
+  const err = $('#rec-error');
+  err.textContent = '';
+  const amount = parseAmount($('#rec-amount').value);
+  const description = $('#rec-desc').value.trim();
+  if (!(amount > 0)) { err.textContent = 'Pon un importe válido.'; return; }
+  if (!description) { err.textContent = 'Ponle un nombre.'; return; }
+
+  const day = Number($('#rec-day').value);
+  const row = {
+    household_id: state.household.id,
+    paid_by: selRec.payer,
+    amount,
+    category_id: selRec.cat,
+    description,
+    day_of_month: day,
+    active: $('#rec-active').checked
+  };
+  if (!editingRec) {
+    // Si el día de este mes ya pasó, empieza el mes que viene
+    const now = new Date();
+    if (now.getDate() > day) row.last_period = ym(now);
+  }
+
+  const res = editingRec
+    ? await sb.from('recurring').update(row).eq('id', editingRec.id)
+    : await sb.from('recurring').insert(row);
+  if (res.error) { err.textContent = 'No se pudo guardar: ' + res.error.message; return; }
+
+  closeSheets();
+  toast('Gasto fijo guardado');
+  await loadHousehold();
+  await runRecurring();
+  await loadMoney();
+  renderAll();
+}
+
+async function deleteRecurring() {
+  if (!editingRec || !confirm('¿Borrar este gasto fijo? Los gastos ya apuntados se quedan.')) return;
+  const { error } = await sb.from('recurring').delete().eq('id', editingRec.id);
+  if (error) { toast('No se pudo borrar'); console.error(error); return; }
+  closeSheets();
+  await loadHousehold();
+  renderAll();
+}
+
+/* ---------- Tiempo real ---------- */
+let channel = null;
+let rtTimer = null;
+function setupRealtime() {
+  teardownRealtime();
+  const filter = `household_id=eq.${state.household.id}`;
+  const reload = full => {
+    clearTimeout(rtTimer);
+    rtTimer = setTimeout(async () => {
+      if (full) await loadHousehold();
+      await loadMoney();
+      if (!$('#screen-app').classList.contains('hidden')) renderAll();
+    }, 400);
+  };
+  channel = sb.channel('hh-' + state.household.id)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses', filter }, () => reload(false))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'settlements', filter }, () => reload(false))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'members', filter }, () => reload(true))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'categories', filter }, () => reload(true))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'recurring', filter }, () => reload(true))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'households', filter: `id=eq.${state.household.id}` }, () => reload(true))
+    .subscribe();
+}
+function teardownRealtime() {
+  if (channel) { sb.removeChannel(channel); channel = null; }
+}
+
+/* ---------- Eventos ---------- */
+function bindUI() {
+  $('#auth-form').addEventListener('submit', onAuthSubmit);
+  $('#auth-toggle').onclick = () => toggleAuthMode();
+  $('#ob-create').onclick = onboard;
+  $('#ob-logout').onclick = () => sb.auth.signOut();
+  $('#logout').onclick = () => { if (confirm('¿Cerrar sesión?')) sb.auth.signOut(); };
+
+  /* Navegación */
+  $$('.tabbar [data-view]').forEach(b => b.onclick = () => {
+    state.view = b.dataset.view;
+    $$('.tabbar [data-view]').forEach(x => x.classList.toggle('active', x === b));
+    $$('.view').forEach(v => v.classList.add('hidden'));
+    $(`#view-${state.view}`).classList.remove('hidden');
+    window.scrollTo(0, 0);
+    renderView();
+  });
+  $('#fab').onclick = () => openExpense();
+  $('#m-prev').onclick = () => { state.month = addMonths(state.month, -1); renderAll(); };
+  $('#m-next').onclick = () => { state.month = addMonths(state.month, 1); renderAll(); };
+
+  /* Hojas */
+  $('#overlay').onclick = closeSheets;
+  $$('[data-close]').forEach(b => b.onclick = closeSheets);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheets(); });
+
+  /* Lista de gastos */
+  $('#exp-list').addEventListener('click', e => {
+    const t = e.target.closest('[data-ticket]');
+    if (t) { e.stopPropagation(); showTicket(t.dataset.ticket); return; }
+    const li = e.target.closest('[data-exp]');
+    if (li) { openExpense(state.expenses.find(x => x.id === li.dataset.exp)); return; }
+    const s = e.target.closest('[data-set]');
+    if (s) deleteSettlement(s.dataset.set);
+  });
+  $('#rec-list').addEventListener('click', e => {
+    const li = e.target.closest('[data-rec]');
+    if (li) openRecurring(state.recurring.find(x => x.id === li.dataset.rec));
+  });
+  $('#rec-add').onclick = () => openRecurring();
+
+  /* Formulario de gasto */
+  $('#exp-form').addEventListener('submit', saveExpense);
+  $('#exp-delete').onclick = deleteExpense;
+  $('#exp-cats').addEventListener('click', e => {
+    const b = e.target.closest('[data-cat]'); if (!b) return;
+    sel.cat = b.dataset.cat; $('#exp-cats').innerHTML = chipsHtml(sel.cat);
+  });
+  $('#exp-payers').addEventListener('click', e => {
+    const b = e.target.closest('[data-payer]'); if (!b) return;
+    sel.payer = b.dataset.payer; $('#exp-payers').innerHTML = payersHtml(sel.payer);
+  });
+  $('#exp-photo').addEventListener('change', e => {
+    const f = e.target.files[0]; if (!f) return;
+    pendingPhoto = f; removePhoto = false;
+    setPreview(URL.createObjectURL(f));
+  });
+  $('#exp-photo-remove').onclick = () => {
+    pendingPhoto = null; removePhoto = true; $('#exp-photo').value = ''; setPreview(null);
+  };
+
+  /* Formulario de fijo */
+  $('#rec-form').addEventListener('submit', saveRecurring);
+  $('#rec-delete').onclick = deleteRecurring;
+  $('#rec-cats').addEventListener('click', e => {
+    const b = e.target.closest('[data-cat]'); if (!b) return;
+    selRec.cat = b.dataset.cat; $('#rec-cats').innerHTML = chipsHtml(selRec.cat);
+  });
+  $('#rec-payers').addEventListener('click', e => {
+    const b = e.target.closest('[data-payer]'); if (!b) return;
+    selRec.payer = b.dataset.payer; $('#rec-payers').innerHTML = payersHtml(selRec.payer);
+  });
+
+  /* Ajustes */
+  $('#set-colors').addEventListener('click', e => {
+    const b = e.target.closest('[data-color]'); if (!b) return;
+    pickedColor = b.dataset.color; renderSwatches();
+  });
+  $('#set-save-me').onclick = saveMe;
+  $('#cat-icon-picker').addEventListener('click', e => {
+    const b = e.target.closest('[data-icon]'); if (!b) return;
+    pickedIcon = b.dataset.icon;
+    $$('#cat-icon-picker button').forEach(x => x.classList.toggle('on', x === b));
+  });
+  $('#cat-new-btn').onclick = addCategory;
+  $('#cat-manage').addEventListener('click', e => {
+    const b = e.target.closest('[data-delcat]'); if (b) deleteCategory(b.dataset.delcat);
+  });
+  $('#pw-save').onclick = changeMyPassword;
+
+  /* Admin */
+  $('#max-minus').onclick = () => { adminMax = Math.max(state.members.length, 1, adminMax - 1); renderMax(); };
+  $('#max-plus').onclick = () => { adminMax = Math.min(50, adminMax + 1); renderMax(); };
+  $('#max-save').onclick = saveMax;
+  $('#user-add').onclick = () => openUser();
+  $('#user-list').addEventListener('click', e => {
+    const li = e.target.closest('[data-user]');
+    if (li) openUser(adminUsers.find(u => u.id === li.dataset.user));
+  });
+  $('#user-form').addEventListener('submit', saveUser);
+  $('#u-delete').onclick = deleteUser;
+}
+
+init();
