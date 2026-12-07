@@ -542,6 +542,22 @@ function renderCharts() {
 
 /* ---------- Fijos ---------- */
 function renderRecurring() {
+  /* Resumen: cuánto suman los fijos activos y cuánto le toca a cada uno al mes */
+  const active = state.recurring.filter(r => r.active);
+  const totalFixed = active.reduce((s, r) => s + r.amount, 0);
+  $('#rec-summary').innerHTML = active.length ? `
+    <div class="card yellow tilt-l">
+      <p style="margin:0;font-weight:500">Fijos al mes</p>
+      <p class="big" style="font-size:34px;font-weight:700;margin:2px 0 10px">${money(totalFixed)}</p>
+      ${state.members.map(m => {
+        const due = totalFixed * m.share_pct / 100;
+        const pays = active.filter(r => r.paid_by === m.user_id).reduce((s, r) => s + r.amount, 0);
+        return `<div class="tot-row">${avatar(m, 'sm')}
+          <span class="n">${esc(m.display_name)}${m.user_id === state.user.id ? ' (tú)' : ''}<br><span class="sub">paga ${money(pays)}</span></span>
+          <span style="text-align:right"><b>${money(due)}</b><br><span class="sub">le toca</span></span></div>`;
+      }).join('')}
+    </div>` : '';
+
   /* Fijos ya apuntados en el mes que se está viendo */
   const done = monthExpenses().filter(e => e.recurring_id);
   const [, mm] = state.month.split('-').map(Number);
