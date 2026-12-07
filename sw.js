@@ -1,6 +1,6 @@
 // Service worker: guarda la app para que abra rápido y funcione como app instalada.
 // Sube el número de versión cuando cambies archivos.
-const CACHE = 'todocuadra-v7';
+const CACHE = 'todocuadra-v9';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
@@ -27,7 +27,7 @@ self.addEventListener('fetch', e => {
   // Caché primero para librerías de CDN.
   if (own) {
     e.respondWith(
-      fetch(req)
+      fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
         .then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); return res; })
         .catch(() => caches.match(req).then(r => r || caches.match('index.html')))
     );

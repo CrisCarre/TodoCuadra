@@ -430,9 +430,12 @@ function renderTotal() {
     : [];
   const tPending = pending.reduce((s, r) => s + r.amount, 0);
 
-  // Por persona: lo que pagó y lo que le toca según el reparto
+  // Por persona: lo que aportó (pagó + lo que pasó a otros - lo que recibió) y lo que le toca
+  const sets = monthSettlements();
   const perPerson = state.members.map(m => {
-    const paid = sum(exp.filter(e => e.paid_by === m.user_id));
+    const paid = sum(exp.filter(e => e.paid_by === m.user_id))
+      + sets.filter(s => s.from_user === m.user_id).reduce((a, s) => a + s.amount, 0)
+      - sets.filter(s => s.to_user === m.user_id).reduce((a, s) => a + s.amount, 0);
     const due = exp.reduce((s, e) => {
       const sh = expenseShares(e).find(([id]) => id === m.user_id);
       return s + (sh ? e.amount * sh[1] / 100 : 0);
@@ -476,7 +479,8 @@ function renderTotal() {
       <h3>Por persona</h3>
       ${perPerson.map(p => `<div class="tot-row">${avatar(p.m, 'sm')}
         <span class="n">${esc(p.m.display_name)}<br><span class="sub">le toca ${money(p.due)}</span></span>
-        <span style="text-align:right"><b>${money(p.paid)}</b><br><span class="sub">pagado</span></span></div>`).join('')}
+        <span style="text-align:right"><b>${money(p.paid)}</b><br><span class="sub">aportado</span></span></div>`).join('')}
+      <p class="muted small" style="margin:8px 0 0">Aportado = lo que pagó + lo que pasó a los demás − lo que recibió.</p>
     </div>` : ''}`;
 }
 
@@ -551,20 +555,12 @@ function renderRecurring() {
       <p class="big" style="font-size:34px;font-weight:700;margin:2px 0 10px">${money(totalFixed)}</p>
       ${state.members.map(m => {
         const due = totalFixed * m.share_pct / 100;
-        const pays = active.filter(r => r.paid_by === m.user_id).reduce((s, r) => s + r.amount, 0);
+        const me = m.user_id === state.user.id;
         return `<div class="tot-row">${avatar(m, 'sm')}
-          <span class="n">${esc(m.display_name)}${m.user_id === state.user.id ? ' (tú)' : ''}<br><span class="sub">paga ${money(pays)}</span></span>
-          <span style="text-align:right"><b>${money(due)}</b><br><span class="sub">le toca</span></span></div>`;
+          <span class="n">${esc(m.display_name)}${me ? ' (tú)' : ''}</span>
+          <span style="text-align:right"><b>${money(due)}</b><br><span class="sub">${me ? 'te toca' : 'le toca'} al mes</span></span></div>`;
       }).join('')}
     </div>` : '';
-
-  /* Fijos ya apuntados en el mes que se está viendo */
-  const done = monthExpenses().filter(e => e.recurring_id);
-  const [, mm] = state.month.split('-').map(Number);
-  $('#rec-month-title').textContent = `Apuntados en ${MONTHS[mm - 1].toLowerCase()}`;
-  $('#rec-month-list').innerHTML = done.length
-    ? done.map(expItemHtml).join('')
-    : `<li class="muted small">Ninguno apuntado este mes.</li>`;
 
   const list = $('#rec-list');
   if (!state.recurring.length) {
@@ -1137,12 +1133,6 @@ function bindUI() {
   });
   $('#rec-add').onclick = () => openRecurring();
   $('#total-box').addEventListener('click', e => {
-    const li = e.target.closest('[data-exp]');
-    if (li) openExpense(state.expenses.find(x => x.id === li.dataset.exp));
-  });
-  $('#rec-month-list').addEventListener('click', e => {
-    const t = e.target.closest('[data-ticket]');
-    if (t) { e.stopPropagation(); showTicket(t.dataset.ticket); return; }
     const li = e.target.closest('[data-exp]');
     if (li) openExpense(state.expenses.find(x => x.id === li.dataset.exp));
   });
