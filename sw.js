@@ -1,6 +1,6 @@
 // Service worker: guarda la app para que abra rápido y funcione como app instalada.
 // Sube el número de versión cuando cambies archivos.
-const CACHE = 'todocuadra-v5';
+const CACHE = 'todocuadra-v7';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
