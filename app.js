@@ -367,10 +367,15 @@ function renderHome() {
   });
   $('#month-stats').innerHTML = statHtml.join('');
 
+  /* Filtro */
+  if (state.fExp && !exp.some(e => matchCat(e, state.fExp))) state.fExp = null;
+  $('#exp-filter').innerHTML = filterHtml(exp, state.fExp);
+  const shown = exp.filter(e => matchCat(e, state.fExp));
+
   /* Lista */
   const items = [
-    ...exp.map(e => ({ type: 'exp', date: e.spent_on, created: e.created_at, data: e })),
-    ...monthSettlements().map(s => ({ type: 'set', date: s.paid_on, created: s.created_at, data: s }))
+    ...shown.map(e => ({ type: 'exp', date: e.spent_on, created: e.created_at, data: e })),
+    ...(state.fExp ? [] : monthSettlements().map(s => ({ type: 'set', date: s.paid_on, created: s.created_at, data: s })))
   ].sort((a, b) => (b.date + b.created).localeCompare(a.date + a.created));
 
   const list = $('#exp-list');
@@ -378,7 +383,9 @@ function renderHome() {
     list.innerHTML = `<li class="empty"><i class="ti ti-receipt-off" aria-hidden="true"></i>Aún no hay gastos este mes.<br><b>Pulsa el + para añadir uno.</b></li>`;
     return;
   }
-  list.innerHTML = items.map(it => {
+  const fsum = state.fExp
+    ? `<li class="filter-sum">${esc(category(state.fExp)?.name || 'Sin categoría')}: ${money(shown.reduce((a, e) => a + e.amount, 0))}</li>` : '';
+  list.innerHTML = fsum + items.map(it => {
     if (it.type === 'set') {
       const s = it.data, f = member(s.from_user), t = member(s.to_user);
       return `<li class="exp-item settle" data-set="${s.id}">
@@ -401,18 +408,19 @@ function expItemHtml(e) {
     <div class="exp-amt">${money(e.amount)}</div></li>`;
 }
 
-/* ---------- Total (gastos + fijos del mes) ---------- */
-// Lista compacta para las columnas de Total
-function miniList(arr) {
-  if (!arr.length) return '';
-  const sorted = [...arr].sort((a, b) => b.spent_on.localeCompare(a.spent_on));
-  return `<ul class="mini-list">${sorted.map(e => {
-    const c = category(e.category_id);
-    return `<li data-exp="${e.id}"><span class="mi" style="background:${safeColor(c?.color)}"><i class="ti ti-${safeIcon(c?.icon)}" aria-hidden="true"></i></span>
-      <span class="mn">${esc(e.description || c?.name || 'Gasto')}<small>${fmtDate(e.spent_on)}</small></span>
-      <b>${money(e.amount)}</b></li>`;
-  }).join('')}</ul>`;
+/* ---------- Filtro por categorías ---------- */
+const matchCat = (x, f) => !f || (x.category_id || 'none') === f;
+function filterHtml(items, selected) {
+  const ids = [...new Set(items.map(x => x.category_id || 'none'))];
+  if (ids.length < 2 && !selected) return '';
+  return `<button type="button" class="chip ${!selected ? 'on' : ''}" data-f="">Todas</button>` + ids.map(id => {
+    const c = category(id), on = selected === id;
+    return `<button type="button" class="chip ${on ? 'on' : ''}" data-f="${esc(id)}" style="${on ? `background:${safeColor(c?.color)}` : ''}">
+      <i class="ti ti-${safeIcon(c?.icon)}" aria-hidden="true"></i>${esc(c?.name || 'Sin categoría')}</button>`;
+  }).join('');
 }
+
+/* ---------- Total (gastos + fijos del mes) ---------- */
 function renderTotal() {
   const sum = arr => arr.reduce((s, e) => s + e.amount, 0);
   const exp = monthExpenses();
@@ -420,17 +428,7 @@ function renderTotal() {
   const vari = exp.filter(e => !e.recurring_id);
   const tFixed = sum(fixed), tVar = sum(vari), total = tFixed + tVar;
 
-  // Fijos que se apuntarán más adelante este mes (su día aún no ha llegado)
-  const now = new Date();
-  const pending = state.month === ym(now)
-    ? state.recurring.filter(r => r.active
-        && r.day_of_month > now.getDate()
-        && r.last_period !== state.month
-        && !fixed.some(e => e.recurring_id === r.id))
-    : [];
-  const tPending = pending.reduce((s, r) => s + r.amount, 0);
-
-  // Por persona: lo que aportó (pagó + lo que pasó a otros - lo que recibió) y lo que le toca
+  // Por persona: lo que le toca, lo que aportó (pagó + pasó a otros − recibió) y lo que le queda
   const sets = monthSettlements();
   const perPerson = state.members.map(m => {
     const paid = sum(exp.filter(e => e.paid_by === m.user_id))
@@ -440,7 +438,7 @@ function renderTotal() {
       const sh = expenseShares(e).find(([id]) => id === m.user_id);
       return s + (sh ? e.amount * sh[1] / 100 : 0);
     }, 0);
-    return { m, paid, due };
+    return { m, paid: round2(paid), due: round2(due), left: round2(due - paid) };
   });
 
   const [, mm] = state.month.split('-').map(Number);
@@ -456,32 +454,218 @@ function renderTotal() {
         <div class="t"><i class="ti ti-receipt" aria-hidden="true"></i> Gastos</div>
         <div class="v">${money(tVar)}</div>
         <div class="s">${vari.length} ${vari.length === 1 ? 'gasto' : 'gastos'}</div>
-        ${miniList(vari)}
       </div>
       <div class="card tilt-l">
         <div class="t"><i class="ti ti-repeat" aria-hidden="true"></i> Fijos</div>
         <div class="v">${money(tFixed)}</div>
-        <div class="s">${fixed.length} ${fixed.length === 1 ? 'apuntado' : 'apuntados'}</div>
-        ${miniList(fixed)}
+        <div class="s">${fixed.length} ${fixed.length === 1 ? 'fijo' : 'fijos'}</div>
       </div>
     </div>
 
-    ${pending.length ? `
-    <div class="card blue tilt-r">
-      <h3>Fijos que faltan este mes</h3>
-      ${pending.map(r => `<div class="tot-row">${catIcon(category(r.category_id))}
-        <span class="n">${esc(r.description)}<br><span class="sub">día ${r.day_of_month}</span></span><b>${money(r.amount)}</b></div>`).join('')}
-      <div class="tot-row"><span class="n"><b>Previsto a fin de mes</b></span><b>${money(total + tPending)}</b></div>
+    ${state.members.length > 1 ? `
+    <div class="card tilt-r">
+      <h3>Cada uno este mes</h3>
+      ${perPerson.map(p => {
+        const me = p.m.user_id === state.user.id;
+        const last = p.left > 0.005
+          ? `<div class="owe"><small>${me ? 'te queda' : 'le queda'} por pagar</small><b>${money(p.left)}</b></div>`
+          : p.left < -0.005
+            ? `<div class="ok"><small>${me ? 'te deben' : 'le deben'}</small><b>${money(-p.left)}</b></div>`
+            : `<div class="ok"><small>estado</small><b>Al día ✓</b></div>`;
+        return `<div class="pp-row">
+          <div class="pp-head">${avatar(p.m, 'sm')} ${esc(p.m.display_name)}${me ? ' (tú)' : ''}</div>
+          <div class="pp-grid">
+            <div><small>${me ? 'te toca' : 'le toca'}</small><b>${money(p.due)}</b></div>
+            <div><small>aportado</small><b>${money(p.paid)}</b></div>
+            ${last}
+          </div></div>`;
+      }).join('')}
+      <p class="muted small" style="margin:8px 0 0">Aportado = lo que pagó + lo que pasó a los demás − lo que recibió.</p>
     </div>` : ''}
 
-    ${state.members.length > 1 ? `
     <div class="card tilt-l">
-      <h3>Por persona</h3>
-      ${perPerson.map(p => `<div class="tot-row">${avatar(p.m, 'sm')}
-        <span class="n">${esc(p.m.display_name)}<br><span class="sub">le toca ${money(p.due)}</span></span>
-        <span style="text-align:right"><b>${money(p.paid)}</b><br><span class="sub">aportado</span></span></div>`).join('')}
-      <p class="muted small" style="margin:8px 0 0">Aportado = lo que pagó + lo que pasó a los demás − lo que recibió.</p>
-    </div>` : ''}`;
+      <h3>Descargar</h3>
+      <label>Periodo
+        <select id="exp-range">
+          <option value="month">${MONTHS[mm - 1]} ${state.month.slice(0, 4)}</option>
+          <option value="year">Todo ${state.month.slice(0, 4)}</option>
+          <option value="all">Todo</option>
+        </select>
+      </label>
+      <div class="row">
+        <button class="btn pink" type="button" data-export="pdf" style="flex:1"><i class="ti ti-file-type-pdf"></i> PDF</button>
+        <button class="btn green" type="button" data-export="xlsx" style="flex:1"><i class="ti ti-file-spreadsheet"></i> Excel</button>
+      </div>
+    </div>`;
+}
+
+/* ---------- Exportar PDF / Excel ---------- */
+const LIBS = {
+  xlsx: ['https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'],
+  pdf: ['https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js',
+        'https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js']
+};
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    if (document.querySelector(`script[src="${src}"]`)) return res();
+    const el = document.createElement('script');
+    el.src = src;
+    el.onload = res;
+    el.onerror = () => rej(new Error('No se pudo cargar la librería'));
+    document.head.appendChild(el);
+  });
+}
+
+// Datos del periodo elegido
+function exportData(range) {
+  const y = state.month.slice(0, 4);
+  const inRange = d => range === 'all' ? true : range === 'year' ? d.startsWith(y) : d.startsWith(state.month);
+  const [, mm] = state.month.split('-').map(Number);
+  const label = range === 'all' ? 'Todo' : range === 'year' ? `Año ${y}` : `${MONTHS[mm - 1]} ${y}`;
+  const file = range === 'all' ? 'todo' : range === 'year' ? y : state.month;
+
+  const exps = state.expenses.filter(e => inRange(e.spent_on)).sort((a, b) => a.spent_on.localeCompare(b.spent_on));
+  const sets = state.settlements.filter(s => inRange(s.paid_on)).sort((a, b) => a.paid_on.localeCompare(b.paid_on));
+  const sum = arr => round2(arr.reduce((a, e) => a + e.amount, 0));
+
+  const people = state.members.map(m => {
+    const paid = sum(exps.filter(e => e.paid_by === m.user_id))
+      + sum(sets.filter(s => s.from_user === m.user_id)) - sum(sets.filter(s => s.to_user === m.user_id));
+    const due = exps.reduce((a, e) => {
+      const sh = expenseShares(e).find(([id]) => id === m.user_id);
+      return a + (sh ? e.amount * sh[1] / 100 : 0);
+    }, 0);
+    const left = round2(due - paid);
+    return {
+      name: m.display_name, due: round2(due), paid: round2(paid), left,
+      state: left > 0.005 ? `Le queda por pagar ${money(left)}` : left < -0.005 ? `Le deben ${money(-left)}` : 'Al día'
+    };
+  });
+
+  const rows = exps.map(e => ({
+    fecha: e.spent_on.split('-').reverse().join('/'),
+    concepto: e.description || category(e.category_id)?.name || 'Gasto',
+    categoria: category(e.category_id)?.name || 'Sin categoría',
+    tipo: e.recurring_id ? 'Fijo' : 'Gasto',
+    pagado: member(e.paid_by)?.display_name || '',
+    importe: e.amount,
+    ticket: e.receipt_path ? 'Sí' : ''
+  }));
+  const pays = sets.map(s => ({
+    fecha: s.paid_on.split('-').reverse().join('/'),
+    de: member(s.from_user)?.display_name || '', a: member(s.to_user)?.display_name || '', importe: s.amount
+  }));
+  const fixed = sum(exps.filter(e => e.recurring_id)), vari = sum(exps.filter(e => !e.recurring_id));
+  return { label, file, rows, pays, people, total: round2(fixed + vari), fixed, vari };
+}
+
+async function exportFile(kind) {
+  const range = $('#exp-range').value;
+  const d = exportData(range);
+  if (!d.rows.length && !d.pays.length) { toast('No hay datos en ese periodo'); return; }
+  const btns = $$('[data-export]');
+  btns.forEach(b => { b.disabled = true; });
+  try {
+    for (const src of LIBS[kind]) await loadScript(src);
+    if (kind === 'xlsx') exportXlsx(d); else exportPdf(d);
+  } catch (ex) {
+    console.error(ex);
+    toast(ex.message || 'No se pudo descargar');
+  } finally {
+    btns.forEach(b => { b.disabled = false; });
+  }
+}
+
+function exportXlsx(d) {
+  const EUR = '#,##0.00 "€"';
+  const wb = XLSX.utils.book_new();
+  const fmt = (ws, cols, from) => {
+    const r = XLSX.utils.decode_range(ws['!ref']);
+    for (let R = from; R <= r.e.r; R++) cols.forEach(C => {
+      const cell = ws[XLSX.utils.encode_cell({ r: R, c: C })];
+      if (cell && typeof cell.v === 'number') cell.z = EUR;
+    });
+  };
+
+  const resumen = [
+    ['TodoCuadra', d.label], [],
+    ['Total', d.total], ['Gastos', d.vari], ['Fijos', d.fixed], [],
+    ['Persona', 'Le toca', 'Aportado', 'Diferencia', 'Estado'],
+    ...d.people.map(p => [p.name, p.due, p.paid, p.left, p.state])
+  ];
+  const ws1 = XLSX.utils.aoa_to_sheet(resumen);
+  fmt(ws1, [1, 2, 3], 2);
+  ws1['!cols'] = [{ wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 28 }];
+  XLSX.utils.book_append_sheet(wb, ws1, 'Resumen');
+
+  const ws2 = XLSX.utils.aoa_to_sheet([
+    ['Fecha', 'Concepto', 'Categoría', 'Tipo', 'Pagado por', 'Importe', 'Ticket'],
+    ...d.rows.map(r => [r.fecha, r.concepto, r.categoria, r.tipo, r.pagado, r.importe, r.ticket])
+  ]);
+  fmt(ws2, [5], 1);
+  ws2['!cols'] = [{ wch: 11 }, { wch: 34 }, { wch: 16 }, { wch: 7 }, { wch: 14 }, { wch: 12 }, { wch: 7 }];
+  XLSX.utils.book_append_sheet(wb, ws2, 'Gastos');
+
+  if (d.pays.length) {
+    const ws3 = XLSX.utils.aoa_to_sheet([['Fecha', 'De', 'A', 'Importe'], ...d.pays.map(p => [p.fecha, p.de, p.a, p.importe])]);
+    fmt(ws3, [3], 1);
+    ws3['!cols'] = [{ wch: 11 }, { wch: 14 }, { wch: 14 }, { wch: 12 }];
+    XLSX.utils.book_append_sheet(wb, ws3, 'Pagos entre vosotros');
+  }
+  XLSX.writeFile(wb, `TodoCuadra_${d.file}.xlsx`);
+  toast('Excel descargado');
+}
+
+function exportPdf(d) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const ink = [34, 34, 34];
+  const head = { fillColor: [255, 210, 63], textColor: ink, fontStyle: 'bold', lineColor: ink, lineWidth: 0.3 };
+  const body = { textColor: ink, lineColor: [200, 190, 170], lineWidth: 0.2, fontSize: 9 };
+  const eur = n => money(n).replace(/[\u00a0\u202f]/g, ' ');
+
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.setTextColor(...ink);
+  doc.text('TodoCuadra', 14, 18);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(12);
+  doc.text(d.label, 14, 25);
+  doc.setFontSize(9); doc.setTextColor(120);
+  doc.text(`Generado el ${new Date().toLocaleDateString('es-ES')}`, 196, 18, { align: 'right' });
+
+  doc.autoTable({
+    startY: 31, theme: 'grid', headStyles: head, styles: body,
+    head: [['Total', 'Gastos', 'Fijos']],
+    body: [[eur(d.total), eur(d.vari), eur(d.fixed)]],
+    bodyStyles: { fontSize: 12, fontStyle: 'bold' }
+  });
+  if (d.people.length > 1) {
+    doc.autoTable({
+      startY: doc.lastAutoTable.finalY + 6, theme: 'grid', headStyles: head, styles: body,
+      head: [['Persona', 'Le toca', 'Aportado', 'Estado']],
+      body: d.people.map(p => [p.name, eur(p.due), eur(p.paid), p.state.replace(/[\u00a0\u202f]/g, ' ')])
+    });
+  }
+  doc.autoTable({
+    startY: doc.lastAutoTable.finalY + 8, theme: 'striped', headStyles: head, styles: body,
+    alternateRowStyles: { fillColor: [255, 246, 224] },
+    head: [['Fecha', 'Concepto', 'Categoría', 'Tipo', 'Pagado por', 'Importe']],
+    body: d.rows.map(r => [r.fecha, r.concepto, r.categoria, r.tipo, r.pagado, eur(r.importe)]),
+    columnStyles: { 5: { halign: 'right' } }
+  });
+  if (d.pays.length) {
+    doc.autoTable({
+      startY: doc.lastAutoTable.finalY + 8, theme: 'grid', headStyles: head, styles: body,
+      head: [['Fecha', 'Pago entre vosotros', '', 'Importe']],
+      body: d.pays.map(p => [p.fecha, p.de, '→ ' + p.a, eur(p.importe)]),
+      columnStyles: { 3: { halign: 'right' } }
+    });
+  }
+  const pages = doc.getNumberOfPages();
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i); doc.setFontSize(8); doc.setTextColor(150);
+    doc.text(`${i} / ${pages}`, 196, 290, { align: 'right' });
+  }
+  doc.save(`TodoCuadra_${d.file}.pdf`);
+  toast('PDF descargado');
 }
 
 /* ---------- Gráficas ---------- */
@@ -545,36 +729,63 @@ function renderCharts() {
 }
 
 /* ---------- Fijos ---------- */
+// Importe de un fijo en un mes: el apuntado ese mes o, si aún no está, el habitual
+function recInMonth(r, p = state.month) {
+  const inst = state.expenses.find(e => e.recurring_id === r.id && e.spent_on.startsWith(p)) || null;
+  return { inst, amount: inst ? inst.amount : r.amount };
+}
+
 function renderRecurring() {
-  /* Resumen: cuánto suman los fijos activos y cuánto le toca a cada uno al mes */
-  const active = state.recurring.filter(r => r.active);
-  const totalFixed = active.reduce((s, r) => s + r.amount, 0);
-  $('#rec-summary').innerHTML = active.length ? `
+  const p = state.month;
+  const [, mm] = p.split('-').map(Number);
+  const list = $('#rec-list');
+  if (!state.recurring.length) {
+    $('#rec-summary').innerHTML = '';
+    $('#rec-filter').innerHTML = '';
+    list.innerHTML = `<li class="empty"><i class="ti ti-repeat" aria-hidden="true"></i>Alquiler, luz, agua…<br><b>Apúntalos una vez y se añaden solos.</b></li>`;
+    return;
+  }
+
+  // Fijos que cuentan este mes: apuntados, o activos y creados ese mes o antes
+  const rows = state.recurring.map(r => ({ r, ...recInMonth(r, p) }))
+    .map(x => ({ ...x, counts: !!x.inst || (x.r.active && p >= ym(new Date(x.r.created_at))) }));
+  const counting = rows.filter(x => x.counts);
+  const total = counting.reduce((s, x) => s + x.amount, 0);
+
+  $('#rec-summary').innerHTML = counting.length ? `
     <div class="card yellow tilt-l">
-      <p style="margin:0;font-weight:500">Fijos al mes</p>
-      <p class="big" style="font-size:34px;font-weight:700;margin:2px 0 10px">${money(totalFixed)}</p>
+      <p style="margin:0;font-weight:500">Fijos de ${MONTHS[mm - 1].toLowerCase()}</p>
+      <p class="big" style="font-size:34px;font-weight:700;margin:2px 0 10px">${money(total)}</p>
       ${state.members.map(m => {
-        const due = totalFixed * m.share_pct / 100;
+        const due = counting.reduce((s, x) => {
+          const pct = x.inst ? (expenseShares(x.inst).find(([id]) => id === m.user_id)?.[1] || 0) : m.share_pct;
+          return s + x.amount * pct / 100;
+        }, 0);
         const me = m.user_id === state.user.id;
         return `<div class="tot-row">${avatar(m, 'sm')}
           <span class="n">${esc(m.display_name)}${me ? ' (tú)' : ''}</span>
-          <span style="text-align:right"><b>${money(due)}</b><br><span class="sub">${me ? 'te toca' : 'le toca'} al mes</span></span></div>`;
+          <span style="text-align:right"><b>${money(due)}</b><br><span class="sub">${me ? 'te toca' : 'le toca'}</span></span></div>`;
       }).join('')}
     </div>` : '';
 
-  const list = $('#rec-list');
-  if (!state.recurring.length) {
-    list.innerHTML = `<li class="empty"><i class="ti ti-repeat" aria-hidden="true"></i>Alquiler, luz, Netflix…<br><b>Apúntalos una vez y se añaden solos.</b></li>`;
-    return;
-  }
-  list.innerHTML = state.recurring.map(r => {
-    const c = category(r.category_id), p = member(r.paid_by);
-    return `<li class="exp-item ${r.active ? '' : 'off'}" data-rec="${r.id}">
+  /* Filtro */
+  const visible = rows.filter(x => x.counts || !x.r.active);
+  if (state.fRec && !visible.some(x => matchCat(x.r, state.fRec))) state.fRec = null;
+  $('#rec-filter').innerHTML = filterHtml(visible.map(x => x.r), state.fRec);
+  const shown = visible.filter(x => matchCat(x.r, state.fRec));
+
+  const fsum = state.fRec
+    ? `<li class="filter-sum">${esc(category(state.fRec)?.name || 'Sin categoría')}: ${money(shown.filter(x => x.counts).reduce((a, x) => a + x.amount, 0))}</li>` : '';
+  list.innerHTML = fsum + (shown.length ? shown.map(({ r, inst, amount, counts }) => {
+    const c = category(r.category_id), pb = member(inst?.paid_by || r.paid_by);
+    const note = !counts ? ' · pausado' : inst ? '' : ' <span class="tag-prev">previsto</span>';
+    return `<li class="exp-item ${counts ? '' : 'off'}" data-rec="${r.id}">
       ${catIcon(c)}
       <div class="exp-main"><div class="d">${esc(r.description)}</div>
-      <div class="m">${avatar(p, 'sm')} Día ${r.day_of_month} de cada mes${r.active ? '' : ' · pausado'}</div></div>
-      <div class="exp-amt">${money(r.amount)}</div></li>`;
-  }).join('');
+      <div class="m">${avatar(pb, 'sm')} Día ${r.day_of_month}${note}</div></div>
+      ${inst?.receipt_path ? `<button class="ticket-btn" data-ticket="${esc(inst.receipt_path)}" type="button" aria-label="Ver ticket"><i class="ti ti-receipt"></i></button>` : ''}
+      <div class="exp-amt">${money(amount)}</div></li>`;
+  }).join('') : `<li class="muted small">No hay fijos en ${MONTHS[mm - 1].toLowerCase()}.</li>`);
 }
 
 /* ---------- Ajustes ---------- */
@@ -997,6 +1208,7 @@ async function deleteSettlement(id) {
 
 /* ---------- Hoja de gasto fijo ---------- */
 let editingRec = null;
+let editingInst = null;   // gasto de este mes generado por el fijo (si existe)
 let selRec = { cat: null, payer: null };
 
 function openRecurring(rec = null) {
@@ -1004,6 +1216,12 @@ function openRecurring(rec = null) {
   selRec = { cat: rec?.category_id ?? state.categories[0]?.id ?? null, payer: rec?.paid_by ?? state.user.id };
   $('#rec-title').textContent = rec ? 'Editar gasto fijo' : 'Nuevo gasto fijo';
   $('#rec-amount').value = rec ? String(rec.amount).replace('.', ',') : '';
+  editingInst = rec ? recInMonth(rec).inst : null;
+  const [, mm] = state.month.split('-').map(Number);
+  $('#rec-amount-label').textContent = rec ? 'Importe habitual (cada mes)' : 'Importe';
+  $('#rec-month-wrap').classList.toggle('hidden', !editingInst);
+  $('#rec-month-label').textContent = `Importe de ${MONTHS[mm - 1].toLowerCase()} (solo este mes)`;
+  $('#rec-month-amount').value = editingInst ? String(editingInst.amount).replace('.', ',') : '';
   $('#rec-desc').value = rec?.description || '';
   $('#rec-day').innerHTML = Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}">Día ${i + 1}</option>`).join('');
   $('#rec-day').value = rec?.day_of_month || 1;
@@ -1025,6 +1243,8 @@ async function saveRecurring(e) {
   const description = $('#rec-desc').value.trim();
   if (!(amount > 0)) { err.textContent = 'Pon un importe válido.'; return; }
   if (!description) { err.textContent = 'Ponle un nombre.'; return; }
+  const monthAmount = editingInst ? parseAmount($('#rec-month-amount').value) : null;
+  if (editingInst && !(monthAmount > 0)) { err.textContent = 'Pon un importe válido para este mes.'; return; }
 
   const day = Number($('#rec-day').value);
   const row = {
@@ -1047,6 +1267,14 @@ async function saveRecurring(e) {
   btn.disabled = false;
   btn.textContent = 'Guardar';
   if (res.error) { err.textContent = 'No se pudo guardar: ' + res.error.message; return; }
+
+  // Cambiar también el gasto ya apuntado este mes
+  if (editingInst) {
+    const r2 = await sb.from('expenses').update({
+      amount: monthAmount, description, category_id: selRec.cat, paid_by: selRec.payer
+    }).eq('id', editingInst.id);
+    if (r2.error) { err.textContent = 'No se pudo guardar el importe del mes: ' + r2.error.message; return; }
+  }
 
   closeSheets();
   toast('Gasto fijo guardado');
@@ -1127,12 +1355,24 @@ function bindUI() {
     const s = e.target.closest('[data-set]');
     if (s) deleteSettlement(s.dataset.set);
   });
+  $('#exp-filter').addEventListener('click', e => {
+    const b = e.target.closest('[data-f]'); if (!b) return;
+    state.fExp = b.dataset.f || null; renderHome();
+  });
+  $('#rec-filter').addEventListener('click', e => {
+    const b = e.target.closest('[data-f]'); if (!b) return;
+    state.fRec = b.dataset.f || null; renderRecurring();
+  });
   $('#rec-list').addEventListener('click', e => {
+    const t = e.target.closest('[data-ticket]');
+    if (t) { e.stopPropagation(); showTicket(t.dataset.ticket); return; }
     const li = e.target.closest('[data-rec]');
     if (li) openRecurring(state.recurring.find(x => x.id === li.dataset.rec));
   });
   $('#rec-add').onclick = () => openRecurring();
   $('#total-box').addEventListener('click', e => {
+    const x = e.target.closest('[data-export]');
+    if (x) { exportFile(x.dataset.export); return; }
     const li = e.target.closest('[data-exp]');
     if (li) openExpense(state.expenses.find(x => x.id === li.dataset.exp));
   });

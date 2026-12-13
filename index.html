@@ -70,6 +70,7 @@
       <div id="balance-card" class="card balance tilt-l"></div>
       <div id="month-stats" class="stats"></div>
       <h2 class="section-title">Gastos del mes</h2>
+      <div class="filter" id="exp-filter"></div>
       <ul id="exp-list" class="exp-list"></ul>
       <button class="fab-float" id="fab" type="button" aria-label="Nuevo gasto"><i class="ti ti-plus"></i></button>
     </div>
@@ -96,7 +97,8 @@
     <div id="view-recurring" class="view hidden">
       <div id="rec-summary"></div>
       <h2 class="section-title">Gastos fijos</h2>
-      <p class="muted small">Se apuntan solos cada mes el día que elijas.</p>
+      <p class="muted small">Se apuntan solos cada mes. Tócalos para cambiar el importe de este mes.</p>
+      <div class="filter" id="rec-filter"></div>
       <ul id="rec-list" class="exp-list"></ul>
       <button class="btn yellow full" id="rec-add" type="button"><i class="ti ti-plus"></i> Nuevo gasto fijo</button>
     </div>
@@ -200,7 +202,10 @@
       <h2 id="rec-title">Nuevo gasto fijo</h2>
       <button type="button" class="icon-btn" data-close aria-label="Cerrar"><i class="ti ti-x"></i></button>
     </div>
+    <p class="label" id="rec-amount-label" style="margin-top:0">Importe</p>
     <div class="amount-wrap"><input id="rec-amount" inputmode="decimal" placeholder="0,00" autocomplete="off"><span>€</span></div>
+    <label class="hidden" id="rec-month-wrap" style="margin-top:12px"><span id="rec-month-label">Importe de este mes</span>
+      <input id="rec-month-amount" inputmode="decimal" autocomplete="off"></label>
     <input id="rec-desc" placeholder="Alquiler, Netflix, luz…" maxlength="60">
     <p class="label">Categoría</p>
     <div class="chips" id="rec-cats"></div>
