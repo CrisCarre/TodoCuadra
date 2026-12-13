@@ -274,15 +274,16 @@ function expenseShares(e) {
 }
 
 // Saldo de cada persona: positivo = le deben, negativo = debe
-function computeNets() {
+// Saldo solo del mes (no se acumula de un mes a otro)
+function computeNets(p = state.month) {
   const net = {};
   state.members.forEach(m => { net[m.user_id] = 0; });
-  for (const e of state.expenses) {
+  for (const e of monthExpenses(p)) {
     if (!(e.paid_by in net)) continue;
     net[e.paid_by] += e.amount;
     for (const [id, pct] of expenseShares(e)) net[id] -= e.amount * pct / 100;
   }
-  for (const s of state.settlements) {
+  for (const s of monthSettlements(p)) {
     if (s.from_user in net) net[s.from_user] += s.amount;
     if (s.to_user in net) net[s.to_user] -= s.amount;
   }
@@ -344,10 +345,11 @@ function renderHome() {
     const transfers = computeTransfers(net);
     if (!transfers.length) {
       card.classList.add('even');
-      card.innerHTML = `<i class="ti ti-mood-happy" style="font-size:40px" aria-hidden="true"></i><p class="big" style="font-size:30px;margin:6px 0 0">¡Estáis en paz!</p>`;
+      card.innerHTML = `<i class="ti ti-mood-happy" style="font-size:40px" aria-hidden="true"></i><p class="big" style="font-size:30px;margin:6px 0 0">¡Estáis en paz!</p><p class="small" style="margin:4px 0 0">en ${MONTHS[Number(state.month.slice(5)) - 1].toLowerCase()}</p>`;
     } else {
       const mine = net[state.user.id] || 0;
-      const head = mine > 0.005 ? `Te deben` : mine < -0.005 ? `Debes` : `Tú estás en paz`;
+      const mes = MONTHS[Number(state.month.slice(5)) - 1].toLowerCase();
+      const head = mine > 0.005 ? `Te deben en ${mes}` : mine < -0.005 ? `Debes en ${mes}` : `Tú estás en paz en ${mes}`;
       card.innerHTML = `
         <p class="my-net">${head}</p>
         ${Math.abs(mine) > 0.005 ? `<p class="big">${money(Math.abs(mine))}</p>` : ''}
@@ -1188,14 +1190,19 @@ async function showTicket(path) {
 }
 
 /* ---------- Liquidaciones ---------- */
+// El pago cuenta en el mes que se está viendo: hoy si es el mes actual, si no el último día de ese mes
+function settleDate() {
+  if (state.month === ym(new Date())) return todayISO();
+  const [y, m] = state.month.split('-').map(Number);
+  return `${state.month}-${pad(new Date(y, m, 0).getDate())}`;
+}
 async function settle(t) {
   if (!confirm(`¿${t.from.display_name} le ha pagado ${money(t.amount)} a ${t.to.display_name}?`)) return;
   const { error } = await sb.from('settlements').insert({
-    household_id: state.household.id, from_user: t.from.user_id, to_user: t.to.user_id, amount: t.amount, paid_on: todayISO()
+    household_id: state.household.id, from_user: t.from.user_id, to_user: t.to.user_id, amount: t.amount, paid_on: settleDate()
   });
   if (error) { toast('No se pudo guardar'); console.error(error); return; }
   toast('¡Todo cuadra!');
-  state.month = ym(new Date());
   await loadMoney();
   renderAll();
 }
