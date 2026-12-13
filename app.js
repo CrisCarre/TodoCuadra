@@ -218,6 +218,9 @@ async function loadMoney() {
 }
 
 /* ---------- Gastos fijos: se generan solos ---------- */
+// Mes desde el que cuenta un fijo
+const recStart = r => r.start_period || ym(new Date(r.created_at));
+
 async function runRecurring() {
   const now = new Date();
   const current = ym(now);
@@ -226,7 +229,7 @@ async function runRecurring() {
 
   for (const r of state.recurring) {
     if (!r.active || !member(r.paid_by)) continue;
-    let p = r.last_period ? addMonths(r.last_period, 1) : ym(new Date(r.created_at));
+    let p = r.last_period ? addMonths(r.last_period, 1) : recStart(r);
     let last = null;
     while (p <= current) {
       if (p === current && now.getDate() < r.day_of_month) break;
@@ -748,7 +751,7 @@ function renderRecurring() {
 
   // Fijos que cuentan este mes: apuntados, o activos y creados ese mes o antes
   const rows = state.recurring.map(r => ({ r, ...recInMonth(r, p) }))
-    .map(x => ({ ...x, counts: !!x.inst || (x.r.active && p >= ym(new Date(x.r.created_at))) }));
+    .map(x => ({ ...x, counts: !!x.inst || (x.r.active && p >= recStart(x.r)) }));
   const counting = rows.filter(x => x.counts);
   const total = counting.reduce((s, x) => s + x.amount, 0);
 
@@ -1225,6 +1228,16 @@ function openRecurring(rec = null) {
   $('#rec-desc').value = rec?.description || '';
   $('#rec-day').innerHTML = Array.from({ length: 28 }, (_, i) => `<option value="${i + 1}">Día ${i + 1}</option>`).join('');
   $('#rec-day').value = rec?.day_of_month || 1;
+  const cur = ym(new Date());
+  const start = rec ? recStart(rec) : state.month;
+  const opts = [];
+  for (let k = -24; k <= 6; k++) opts.push(addMonths(cur, k));
+  if (!opts.includes(start)) opts.unshift(start);
+  $('#rec-start').innerHTML = opts.map(p => {
+    const [y, m] = p.split('-').map(Number);
+    return `<option value="${p}">${MONTHS[m - 1]} ${y}</option>`;
+  }).join('');
+  $('#rec-start').value = start;
   $('#rec-active').checked = rec ? rec.active : true;
   $('#rec-error').textContent = '';
   $('#rec-delete').classList.toggle('hidden', !rec);
@@ -1254,8 +1267,11 @@ async function saveRecurring(e) {
     category_id: selRec.cat,
     description,
     day_of_month: day,
-    active: $('#rec-active').checked
+    active: $('#rec-active').checked,
+    start_period: $('#rec-start').value
   };
+  // Si al editar se adelanta el inicio, se rellenan los meses que falten
+  if (editingRec && row.start_period < recStart(editingRec)) row.last_period = addMonths(row.start_period, -1);
   savingRec = true;
   const btn = $('#rec-save');
   btn.disabled = true;
