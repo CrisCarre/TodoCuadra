@@ -222,7 +222,7 @@ main { padding: 18px 16px calc(170px + var(--safe-b)); }
 /* ----- Total ----- */
 .total-hero { background: var(--yellow); text-align: center; }
 .total-hero .big { font-size: 44px; font-weight: 700; line-height: 1; margin: 6px 0 4px; }
-.total-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 18px; }
+.total-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-bottom: 18px; }
 .total-split .card { margin: 0; text-align: center; padding: 14px 10px; }
 .total-split .v { font-size: 22px; font-weight: 700; margin-top: 4px; }
 .total-split .t { display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 500; }
@@ -366,3 +366,19 @@ input[type=range] { border: 0; padding: 0; accent-color: var(--ink); box-shadow:
 .mini-list .mn { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mini-list .mn small { display: block; font-weight: 400; color: var(--muted); font-size: 11px; }
 .mini-list b { white-space: nowrap; font-size: 13px; }
+
+/* ----- Filtro por categorías ----- */
+.filter { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 8px; margin-bottom: 8px; scrollbar-width: none; }
+.filter::-webkit-scrollbar { display: none; }
+.filter .chip { flex-shrink: 0; }
+.filter-sum { font-weight: 600; margin: 0 0 10px; }
+.tag-prev { font-size: 11px; border: 2px dashed var(--ink); border-radius: 999px; padding: 0 6px; margin-left: 4px; }
+.pp-row { padding: 10px 0; border-bottom: 2px dashed #e7dcc2; }
+.pp-row:last-child { border-bottom: 0; }
+.pp-head { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 6px; }
+.pp-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; text-align: center; }
+.pp-grid div { background: var(--paper); border: 2px solid var(--ink); border-radius: 12px; padding: 6px 4px; }
+.pp-grid small { display: block; font-size: 11px; color: var(--muted); }
+.pp-grid b { font-size: 14px; }
+.pp-grid .owe { background: #FFE1E1; }
+.pp-grid .ok { background: var(--green); }

@@ -331,9 +331,10 @@ function renderView() {
   if (state.view === 'settings') renderSettings();
 }
 
-function renderHome() {
-  /* Tarjeta de balance */
+/* Tarjeta verde: quién debe a quién en el mes (va en Total) */
+function renderBalance() {
   const card = $('#balance-card');
+  if (!card) return;
   card.className = 'card balance tilt-l';
   if (state.members.length < 2) {
     card.classList.add('solo');
@@ -361,16 +362,28 @@ function renderHome() {
       card.querySelectorAll('[data-tx]').forEach(b => { b.onclick = () => settle(transfers[Number(b.dataset.tx)]); });
     }
   }
+}
 
-  /* Stats del mes (solo gastos normales; los fijos van en su pestaña) */
+function renderHome() {
+  /* Resumen del mes (solo gastos normales), igual que el de Fijos */
   const exp = monthExpenses().filter(e => !e.recurring_id);
   const total = exp.reduce((s, e) => s + e.amount, 0);
-  const statHtml = [`<div class="stat"><div class="t">Gastos mes</div><div class="v">${money(total)}</div></div>`];
-  state.members.forEach(m => {
-    const paid = exp.filter(e => e.paid_by === m.user_id).reduce((s, e) => s + e.amount, 0);
-    statHtml.push(`<div class="stat"><div class="t">${avatar(m, 'sm')} pagó</div><div class="v">${money(paid)}</div></div>`);
-  });
-  $('#month-stats').innerHTML = statHtml.join('');
+  const mes = MONTHS[Number(state.month.slice(5)) - 1].toLowerCase();
+  $('#month-stats').innerHTML = `
+    <div class="card yellow tilt-l">
+      <p style="margin:0;font-weight:500">Gastos de ${mes}</p>
+      <p class="big" style="font-size:34px;font-weight:700;margin:2px 0 10px">${money(total)}</p>
+      ${state.members.map(m => {
+        const due = exp.reduce((s, e) => {
+          const sh = expenseShares(e).find(([id]) => id === m.user_id);
+          return s + (sh ? e.amount * sh[1] / 100 : 0);
+        }, 0);
+        const me = m.user_id === state.user.id;
+        return `<div class="tot-row">${avatar(m, 'sm')}
+          <span class="n">${esc(m.display_name)}${me ? ' (tú)' : ''}</span>
+          <span style="text-align:right"><b>${money(due)}</b><br><span class="sub">${me ? 'te toca' : 'le toca'}</span></span></div>`;
+      }).join('')}
+    </div>`;
 
   /* Filtro */
   if (state.fExp && !exp.some(e => matchCat(e, state.fExp))) state.fExp = null;
@@ -454,6 +467,8 @@ function renderTotal() {
       <p class="small" style="margin:0">gastos + fijos</p>
     </div>
 
+    <div id="balance-card" class="card balance tilt-r"></div>
+
     <div class="total-split">
       <div class="card tilt-r">
         <div class="t"><i class="ti ti-receipt" aria-hidden="true"></i> Gastos</div>
@@ -502,6 +517,7 @@ function renderTotal() {
         <button class="btn green" type="button" data-export="xlsx" style="flex:1"><i class="ti ti-file-spreadsheet"></i> Excel</button>
       </div>
     </div>`;
+  renderBalance();
 }
 
 /* ---------- Exportar PDF / Excel ---------- */
