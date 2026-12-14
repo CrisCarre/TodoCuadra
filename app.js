@@ -122,8 +122,8 @@ async function afterLogin(user) {
   if (!me) { showScreen('onboard'); return; }
   showScreen('loading');
   await loadHousehold();
-  await runRecurring();
   await loadMoney();
+  if (await runRecurring()) await loadMoney();
   showScreen('app');
   renderAll();
   setupRealtime();
@@ -233,6 +233,7 @@ async function runRecurring() {
     let last = null;
     while (p <= current) {
       if (p === current && now.getDate() < r.day_of_month) break;
+      if (isLocked(p)) { last = p; p = addMonths(p, 1); continue; }   // mes cerrado: no se toca
       rows.push({
         household_id: state.household.id,
         paid_by: r.paid_by,
@@ -249,13 +250,24 @@ async function runRecurring() {
     }
     if (last) updates.push({ id: r.id, last_period: last });
   }
-  if (!rows.length) return;
-
-  const { error } = await sb.from('expenses').upsert(rows, { onConflict: 'recurring_id,period', ignoreDuplicates: true });
-  if (error) { console.error(error); return; }
+  if (rows.length) {
+    const { error } = await sb.from('expenses').upsert(rows, { onConflict: 'recurring_id,period', ignoreDuplicates: true });
+    if (error) { console.error(error); return false; }
+  }
   await Promise.all(updates.map(u => sb.from('recurring').update({ last_period: u.last_period }).eq('id', u.id)));
   updates.forEach(u => { const r = state.recurring.find(x => x.id === u.id); if (r) r.last_period = u.last_period; });
+  return rows.length > 0;
 }
+
+/* ---------- Fijos y meses cerrados ---------- */
+// Un gasto es fijo si lo generó un fijo (aunque el fijo ya se haya borrado, conserva el periodo)
+const isFixed = e => !!(e.recurring_id || e.period);
+// Un mes está cerrado 🔒 cuando se pulsó "Pagado" y quedó en paz
+function isLocked(p = state.month) {
+  if (!monthSettlements(p).length) return false;
+  return computeTransfers(computeNets(p)).length === 0;
+}
+const monthName = p => MONTHS[Number(p.slice(5, 7)) - 1].toLowerCase();
 
 /* ---------- Balance (varias personas) ---------- */
 // Reparto actual {user_id: %}, se guarda en cada gasto nuevo
@@ -346,7 +358,8 @@ function renderBalance() {
     const transfers = computeTransfers(net);
     if (!transfers.length) {
       card.classList.add('even');
-      card.innerHTML = `<i class="ti ti-mood-happy" style="font-size:40px" aria-hidden="true"></i><p class="big" style="font-size:30px;margin:6px 0 0">¡Estáis en paz!</p><p class="small" style="margin:4px 0 0">en ${MONTHS[Number(state.month.slice(5)) - 1].toLowerCase()}</p>`;
+      card.innerHTML = `<i class="ti ti-mood-happy" style="font-size:40px" aria-hidden="true"></i><p class="big" style="font-size:30px;margin:6px 0 0">¡Estáis en paz!</p><p class="small" style="margin:4px 0 0">en ${MONTHS[Number(state.month.slice(5)) - 1].toLowerCase()}</p>
+        ${isLocked() ? `<p class="small" style="margin:8px 0 0"><i class="ti ti-lock" aria-hidden="true"></i> <b>Mes cerrado.</b> Si falta algo, apúntalo en el mes actual como ajuste.</p>` : ''}`;
     } else {
       const mine = net[state.user.id] || 0;
       const mes = MONTHS[Number(state.month.slice(5)) - 1].toLowerCase();
@@ -366,12 +379,12 @@ function renderBalance() {
 
 function renderHome() {
   /* Resumen del mes (solo gastos normales), igual que el de Fijos */
-  const exp = monthExpenses().filter(e => !e.recurring_id);
+  const exp = monthExpenses().filter(e => !isFixed(e));
   const total = exp.reduce((s, e) => s + e.amount, 0);
   const mes = MONTHS[Number(state.month.slice(5)) - 1].toLowerCase();
   $('#month-stats').innerHTML = `
     <div class="card yellow tilt-l">
-      <p style="margin:0;font-weight:500">Gastos de ${mes}</p>
+      <p style="margin:0;font-weight:500">Gastos de ${mes}${isLocked() ? ' <span class="badge" style="margin-left:4px"><i class="ti ti-lock" aria-hidden="true"></i> cerrado</span>' : ''}</p>
       <p class="big" style="font-size:34px;font-weight:700;margin:2px 0 10px">${money(total)}</p>
       ${state.members.map(m => {
         const due = exp.reduce((s, e) => {
@@ -421,7 +434,7 @@ function expItemHtml(e) {
   return `<li class="exp-item" data-exp="${e.id}">
     ${catIcon(c)}
     <div class="exp-main"><div class="d">${esc(e.description || c?.name || 'Gasto')}</div>
-    <div class="m">${avatar(p, 'sm')} ${fmtDate(e.spent_on)}${e.recurring_id ? ' · <i class="ti ti-repeat" aria-label="fijo"></i>' : ''}</div></div>
+    <div class="m">${avatar(p, 'sm')} ${fmtDate(e.spent_on)}${isFixed(e) ? ' · <i class="ti ti-repeat" aria-label="fijo"></i>' : ''}</div></div>
     ${e.receipt_path ? `<button class="ticket-btn" data-ticket="${esc(e.receipt_path)}" type="button" aria-label="Ver ticket"><i class="ti ti-receipt"></i></button>` : ''}
     <div class="exp-amt">${money(e.amount)}</div></li>`;
 }
@@ -442,8 +455,8 @@ function filterHtml(items, selected) {
 function renderTotal() {
   const sum = arr => arr.reduce((s, e) => s + e.amount, 0);
   const exp = monthExpenses();
-  const fixed = exp.filter(e => e.recurring_id);
-  const vari = exp.filter(e => !e.recurring_id);
+  const fixed = exp.filter(isFixed);
+  const vari = exp.filter(e => !isFixed(e));
   const tFixed = sum(fixed), tVar = sum(vari), total = tFixed + tVar;
 
   // Por persona: lo que le toca, lo que aportó (pagó + pasó a otros − recibió) y lo que le queda
@@ -567,7 +580,7 @@ function exportData(range) {
     fecha: e.spent_on.split('-').reverse().join('/'),
     concepto: e.description || category(e.category_id)?.name || 'Gasto',
     categoria: category(e.category_id)?.name || 'Sin categoría',
-    tipo: e.recurring_id ? 'Fijo' : 'Gasto',
+    tipo: isFixed(e) ? 'Fijo' : 'Gasto',
     pagado: member(e.paid_by)?.display_name || '',
     importe: e.amount,
     ticket: e.receipt_path ? 'Sí' : ''
@@ -576,7 +589,7 @@ function exportData(range) {
     fecha: s.paid_on.split('-').reverse().join('/'),
     de: member(s.from_user)?.display_name || '', a: member(s.to_user)?.display_name || '', importe: s.amount
   }));
-  const fixed = sum(exps.filter(e => e.recurring_id)), vari = sum(exps.filter(e => !e.recurring_id));
+  const fixed = sum(exps.filter(isFixed)), vari = sum(exps.filter(e => !isFixed(e)));
   return { label, file, rows, pays, people, total: round2(fixed + vari), fixed, vari };
 }
 
@@ -769,13 +782,17 @@ function renderRecurring() {
 
   // Fijos que cuentan este mes: apuntados, o activos y creados ese mes o antes
   const rows = state.recurring.map(r => ({ r, ...recInMonth(r, p) }))
-    .map(x => ({ ...x, counts: !!x.inst || (x.r.active && p >= recStart(x.r)) }));
+    .map(x => ({ ...x, counts: !!x.inst || (x.r.active && p >= recStart(x.r)) && !isLocked(p) }));
+  monthExpenses(p).filter(e => e.period && !e.recurring_id).forEach(e => rows.push({
+    r: { id: null, description: e.description, category_id: e.category_id, paid_by: e.paid_by, day_of_month: Number(e.spent_on.slice(8)), active: true },
+    inst: e, amount: e.amount, counts: true, orphan: true
+  }));
   const counting = rows.filter(x => x.counts);
   const total = counting.reduce((s, x) => s + x.amount, 0);
 
   $('#rec-summary').innerHTML = counting.length ? `
     <div class="card yellow tilt-l">
-      <p style="margin:0;font-weight:500">Fijos de ${MONTHS[mm - 1].toLowerCase()}</p>
+      <p style="margin:0;font-weight:500">Fijos de ${MONTHS[mm - 1].toLowerCase()}${isLocked() ? ' <span class="badge" style="margin-left:4px"><i class="ti ti-lock" aria-hidden="true"></i> cerrado</span>' : ''}</p>
       <p class="big" style="font-size:34px;font-weight:700;margin:2px 0 10px">${money(total)}</p>
       ${state.members.map(m => {
         const due = counting.reduce((s, x) => {
@@ -797,10 +814,10 @@ function renderRecurring() {
 
   const fsum = state.fRec
     ? `<li class="filter-sum">${esc(category(state.fRec)?.name || 'Sin categoría')}: ${money(shown.filter(x => x.counts).reduce((a, x) => a + x.amount, 0))}</li>` : '';
-  list.innerHTML = fsum + (shown.length ? shown.map(({ r, inst, amount, counts }) => {
+  list.innerHTML = fsum + (shown.length ? shown.map(({ r, inst, amount, counts, orphan }) => {
     const c = category(r.category_id), pb = member(inst?.paid_by || r.paid_by);
     const note = !counts ? ' · pausado' : inst ? '' : ' <span class="tag-prev">previsto</span>';
-    return `<li class="exp-item ${counts ? '' : 'off'}" data-rec="${r.id}">
+    return `<li class="exp-item ${counts ? '' : 'off'}" ${orphan ? `data-exp="${inst.id}"` : `data-rec="${r.id}"`}>
       ${catIcon(c)}
       <div class="exp-main"><div class="d">${esc(r.description)}</div>
       <div class="m">${avatar(pb, 'sm')} Día ${r.day_of_month}${note}</div></div>
@@ -1073,6 +1090,11 @@ function payersHtml(selected) {
 }
 
 function openExpense(exp = null) {
+  if (exp && isLocked(exp.spent_on.slice(0, 7))) {
+    if (exp.receipt_path) showTicket(exp.receipt_path);
+    toast(`🔒 ${MONTHS[Number(exp.spent_on.slice(5, 7)) - 1]} está cerrado`);
+    return;
+  }
   editing = exp;
   pendingPhoto = null;
   removePhoto = false;
@@ -1081,7 +1103,7 @@ function openExpense(exp = null) {
   $('#exp-title').textContent = exp ? 'Editar gasto' : 'Nuevo gasto';
   $('#exp-amount').value = exp ? String(exp.amount).replace('.', ',') : '';
   $('#exp-desc').value = exp?.description || '';
-  const defDate = state.month === ym(new Date()) ? todayISO() : `${state.month}-01`;
+  const defDate = state.month === ym(new Date()) || isLocked(state.month) ? todayISO() : `${state.month}-01`;
   $('#exp-date').value = exp?.spent_on || defDate;
   $('#exp-error').textContent = '';
   $('#exp-delete').classList.toggle('hidden', !exp);
@@ -1132,8 +1154,17 @@ async function saveExpense(e) {
   err.textContent = '';
   const amount = parseAmount($('#exp-amount').value);
   if (!(amount > 0)) { err.textContent = 'Pon un importe válido.'; $('#exp-amount').focus(); return; }
-  const date = $('#exp-date').value;
+  let date = $('#exp-date').value;
   if (!date) { err.textContent = 'Elige una fecha.'; return; }
+  let desc = $('#exp-desc').value.trim();
+  const target = date.slice(0, 7);
+  if (isLocked(target)) {
+    const mes = monthName(target);
+    if (isLocked(ym(new Date()))) { err.textContent = `${MONTHS[Number(target.slice(5)) - 1]} está cerrado y este mes también.`; return; }
+    if (!confirm(`${MONTHS[Number(target.slice(5)) - 1]} está cerrado 🔒.\n¿Lo apunto hoy como "Ajuste de ${mes}"?`)) return;
+    date = todayISO();
+    desc = `Ajuste de ${mes}${desc ? ': ' + desc : ''}`;
+  }
   const payer = member(sel.payer);
   if (!payer) { err.textContent = 'Elige quién pagó.'; return; }
 
@@ -1160,7 +1191,7 @@ async function saveExpense(e) {
       paid_by: payer.user_id,
       amount,
       category_id: sel.cat,
-      description: $('#exp-desc').value.trim(),
+      description: desc,
       spent_on: date,
       receipt_path
     };
@@ -1225,6 +1256,7 @@ async function settle(t) {
 
 async function deleteSettlement(id) {
   const s = state.settlements.find(x => x.id === id);
+  if (s && isLocked(s.paid_on.slice(0, 7))) { toast(`🔒 ${MONTHS[Number(s.paid_on.slice(5, 7)) - 1]} está cerrado`); return; }
   if (!s || !confirm(`¿Deshacer este pago de ${money(s.amount)}?`)) return;
   const { error } = await sb.from('settlements').delete().eq('id', id);
   if (error) { toast('No se pudo borrar'); console.error(error); return; }
@@ -1243,6 +1275,7 @@ function openRecurring(rec = null) {
   $('#rec-title').textContent = rec ? 'Editar gasto fijo' : 'Nuevo gasto fijo';
   $('#rec-amount').value = rec ? String(rec.amount).replace('.', ',') : '';
   editingInst = rec ? recInMonth(rec).inst : null;
+  if (editingInst && isLocked(editingInst.spent_on.slice(0, 7))) editingInst = null;
   const [, mm] = state.month.split('-').map(Number);
   $('#rec-amount-label').textContent = rec ? 'Importe habitual (cada mes)' : 'Importe';
   $('#rec-month-wrap').classList.toggle('hidden', !editingInst);
@@ -1318,13 +1351,13 @@ async function saveRecurring(e) {
   closeSheets();
   toast('Gasto fijo guardado');
   await loadHousehold();
-  await runRecurring();
   await loadMoney();
+  if (await runRecurring()) await loadMoney();
   renderAll();
 }
 
 async function deleteRecurring() {
-  if (!editingRec || !confirm('¿Borrar este gasto fijo? Los gastos ya apuntados se quedan.')) return;
+  if (!editingRec || !confirm('¿Borrar este gasto fijo? Dejará de apuntarse a partir de ahora. Los meses anteriores no cambian.')) return;
   const { error } = await sb.from('recurring').delete().eq('id', editingRec.id);
   if (error) { toast('No se pudo borrar'); console.error(error); return; }
   closeSheets();
@@ -1405,6 +1438,8 @@ function bindUI() {
   $('#rec-list').addEventListener('click', e => {
     const t = e.target.closest('[data-ticket]');
     if (t) { e.stopPropagation(); showTicket(t.dataset.ticket); return; }
+    const ex = e.target.closest('[data-exp]');
+    if (ex) { openExpense(state.expenses.find(x => x.id === ex.dataset.exp)); return; }
     const li = e.target.closest('[data-rec]');
     if (li) openRecurring(state.recurring.find(x => x.id === li.dataset.rec));
   });
