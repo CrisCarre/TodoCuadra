@@ -382,3 +382,12 @@ input[type=range] { border: 0; padding: 0; accent-color: var(--ink); box-shadow:
 .pp-grid b { font-size: 14px; }
 .pp-grid .owe { background: #FFE1E1; }
 .pp-grid .ok { background: var(--green); }
+
+/* ----- Colores de Gastos y Fijos ----- */
+:root { --c-gastos: #7FD8FF; --c-fijos: #FF8FB1; }
+.card.c-gastos { background: var(--c-gastos); }
+.card.c-fijos { background: var(--c-fijos); }
+#fab { background: var(--c-gastos); }
+.fab-float.fab-rec { background: var(--c-fijos); }
+.sum-card > p:first-child, .sum-card > p.big { text-align: center; }
+.sum-card > p:first-child { display: flex; align-items: center; justify-content: center; gap: 4px; flex-wrap: wrap; }

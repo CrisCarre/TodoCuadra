@@ -99,7 +99,7 @@
       <p class="muted small">Se apuntan solos cada mes. Tócalos para cambiar el importe de este mes.</p>
       <div class="filter" id="rec-filter"></div>
       <ul id="rec-list" class="exp-list"></ul>
-      <button class="btn yellow full" id="rec-add" type="button"><i class="ti ti-plus"></i> Nuevo gasto fijo</button>
+      <button class="fab-float fab-rec" id="rec-add" type="button" aria-label="Nuevo gasto fijo"><i class="ti ti-plus"></i></button>
     </div>
 
     <!-- Ajustes -->
@@ -126,6 +126,15 @@
           <input id="cat-new-name" placeholder="Mascotas" maxlength="20">
           <button id="cat-new-btn" class="btn green" type="button">Añadir</button>
         </div>
+      </div>
+
+      <div class="card tilt-l">
+        <h3>Colores</h3>
+        <p class="label">Gastos</p>
+        <div class="swatches" id="col-gastos"></div>
+        <p class="label">Fijos</p>
+        <div class="swatches" id="col-fijos"></div>
+        <p class="muted small" style="margin:0">Se guardan en este móvil.</p>
       </div>
 
       <div class="card tilt-r">

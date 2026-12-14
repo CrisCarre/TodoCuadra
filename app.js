@@ -93,6 +93,7 @@ async function init() {
     $('#loading-msg').textContent = 'Falta configurar Supabase en config.js';
     return;
   }
+  applyColors();
   bindUI();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
@@ -383,7 +384,7 @@ function renderHome() {
   const total = exp.reduce((s, e) => s + e.amount, 0);
   const mes = MONTHS[Number(state.month.slice(5)) - 1].toLowerCase();
   $('#month-stats').innerHTML = `
-    <div class="card yellow tilt-l">
+    <div class="card c-gastos sum-card tilt-l">
       <p style="margin:0;font-weight:500">Gastos de ${mes}${isLocked() ? ' <span class="badge" style="margin-left:4px"><i class="ti ti-lock" aria-hidden="true"></i> cerrado</span>' : ''}</p>
       <p class="big" style="font-size:34px;font-weight:700;margin:2px 0 10px">${money(total)}</p>
       ${state.members.map(m => {
@@ -474,6 +475,19 @@ function renderTotal() {
 
   const [, mm] = state.month.split('-').map(Number);
   $('#total-box').innerHTML = `
+    <div class="total-split">
+      <div class="card c-gastos tilt-r">
+        <div class="t"><i class="ti ti-receipt" aria-hidden="true"></i> Gastos</div>
+        <div class="v">${money(tVar)}</div>
+        <div class="s">${vari.length} ${vari.length === 1 ? 'gasto' : 'gastos'}</div>
+      </div>
+      <div class="card c-fijos tilt-l">
+        <div class="t"><i class="ti ti-repeat" aria-hidden="true"></i> Fijos</div>
+        <div class="v">${money(tFixed)}</div>
+        <div class="s">${fixed.length} ${fixed.length === 1 ? 'fijo' : 'fijos'}</div>
+      </div>
+    </div>
+
     <div class="card total-hero tilt-l">
       <p style="margin:0;font-weight:500">Total de ${MONTHS[mm - 1].toLowerCase()}</p>
       <p class="big">${money(total)}</p>
@@ -482,18 +496,6 @@ function renderTotal() {
 
     <div id="balance-card" class="card balance tilt-r"></div>
 
-    <div class="total-split">
-      <div class="card tilt-r">
-        <div class="t"><i class="ti ti-receipt" aria-hidden="true"></i> Gastos</div>
-        <div class="v">${money(tVar)}</div>
-        <div class="s">${vari.length} ${vari.length === 1 ? 'gasto' : 'gastos'}</div>
-      </div>
-      <div class="card tilt-l">
-        <div class="t"><i class="ti ti-repeat" aria-hidden="true"></i> Fijos</div>
-        <div class="v">${money(tFixed)}</div>
-        <div class="s">${fixed.length} ${fixed.length === 1 ? 'fijo' : 'fijos'}</div>
-      </div>
-    </div>
 
     ${state.members.length > 1 ? `
     <div class="card tilt-r">
@@ -791,7 +793,7 @@ function renderRecurring() {
   const total = counting.reduce((s, x) => s + x.amount, 0);
 
   $('#rec-summary').innerHTML = counting.length ? `
-    <div class="card yellow tilt-l">
+    <div class="card c-fijos sum-card tilt-l">
       <p style="margin:0;font-weight:500">Fijos de ${MONTHS[mm - 1].toLowerCase()}${isLocked() ? ' <span class="badge" style="margin-left:4px"><i class="ti ti-lock" aria-hidden="true"></i> cerrado</span>' : ''}</p>
       <p class="big" style="font-size:34px;font-weight:700;margin:2px 0 10px">${money(total)}</p>
       ${state.members.map(m => {
@@ -826,6 +828,33 @@ function renderRecurring() {
   }).join('') : `<li class="muted small">No hay fijos en ${MONTHS[mm - 1].toLowerCase()}.</li>`);
 }
 
+/* ---------- Colores de Gastos y Fijos (se guardan en el móvil) ---------- */
+const PALETTE = ['#7FD8FF', '#FF8FB1', '#B8F28A', '#FFD23F', '#C9B6FF', '#FFB86B', '#5EE6C8', '#FF6B6B', '#E0DCCF'];
+function getColors() {
+  let c = {};
+  try { c = JSON.parse(localStorage.getItem('tc-colors') || '{}'); } catch { /* sin almacenamiento */ }
+  return { gastos: safeColor(c.gastos || '#7FD8FF'), fijos: safeColor(c.fijos || '#FF8FB1') };
+}
+function applyColors() {
+  const c = getColors();
+  document.documentElement.style.setProperty('--c-gastos', c.gastos);
+  document.documentElement.style.setProperty('--c-fijos', c.fijos);
+}
+function setColor(kind, color) {
+  const c = getColors();
+  c[kind] = color;
+  try { localStorage.setItem('tc-colors', JSON.stringify(c)); } catch { /* sin almacenamiento */ }
+  applyColors();
+  renderColorPickers();
+}
+function renderColorPickers() {
+  const c = getColors();
+  ['gastos', 'fijos'].forEach(k => {
+    $(`#col-${k}`).innerHTML = PALETTE.map(col =>
+      `<button type="button" class="swatch ${col === c[k] ? 'on' : ''}" data-col="${k}|${col}" style="background:${col}" aria-label="Color ${col}"></button>`).join('');
+  });
+}
+
 /* ---------- Ajustes ---------- */
 let pickedColor = null;
 let pickedIcon = ICONS[0];
@@ -835,6 +864,7 @@ function renderSettings() {
   $('#set-name').value = me.display_name;
   pickedColor = me.color;
   renderSwatches();
+  renderColorPickers();
 
   /* Reparto: lo ven todos, solo el admin lo cambia */
   renderSplit();
@@ -1489,6 +1519,11 @@ function bindUI() {
     pickedColor = b.dataset.color; renderSwatches();
   });
   $('#set-save-me').onclick = saveMe;
+  ['#col-gastos', '#col-fijos'].forEach(id => $(id).addEventListener('click', e => {
+    const b = e.target.closest('[data-col]'); if (!b) return;
+    const [k, col] = b.dataset.col.split('|');
+    setColor(k, col);
+  }));
   $('#cat-icon-picker').addEventListener('click', e => {
     const b = e.target.closest('[data-icon]'); if (!b) return;
     pickedIcon = b.dataset.icon;
